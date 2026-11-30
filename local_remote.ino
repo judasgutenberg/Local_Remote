@@ -21,27 +21,34 @@ https://github.com/judasgutenberg/Esp8266_RemoteControl
 #include <LittleFS.h>
 #include <NTPClient.h>
 
+#include "config.h"
 #include "commandhandlers.h"
 #include "commandregistry.h"
 #include "filefunctions.h"
 
-#include "config.h"
+
 #include "globals.h"
 #include "utilities.h"
 
 
 
 void setup(){
+  initMasterDefaults();
   Serial.begin(115200);
-  Serial.println("Starting up Local Remote");
+  Serial.println("\nStarting up Local Remote");
+  timeClient.begin();
+  // Set offset time in seconds to adjust for your timezone, for example:
+  // GMT +1 = 3600
+  // GMT +8 = 28800
+  // GMT -1 = -3600
+  // GMT 0 = 0
+  timeClient.setTimeOffset(0);
   backlightOn();
   lcd.init();
   lcd.setCursor(0,0);
   lcd.print("Starting...");
   wiFiConnect();
- 
   enableInterrupts();
- 
   EEPROM.begin(sizeof(nonVolatileStruct));
   if(EEPROM.percentUsed()>=0) {
     EEPROM.get(0, eepromData);
@@ -51,12 +58,15 @@ void setup(){
     controlIpAddress = (String)eepromData.controlIpAddress;
     weatherIpAddress = (String)eepromData.weatherIpAddress;
   } else {
-    Serial.println("EEPROM size changed - EEPROM data zeroed - commit() to make permanent");    
+    Serial.println("EEPROM size changed - EEPROM data zeroed - commit() to make permanent");   
+    EEPROM.commit(); 
   }
 }
   
 void loop(){
+  timeClient.update();
   if(millis() - (long)backlightOnTime > ci[BACKLIGHT_TIMEOUT] * 1000 && millis()/1000 - (long)backlightOnTime /1000  != 0) {
+ 
     Serial.print(millis());
     Serial.print(" | ");
     Serial.print(backlightOnTime);
@@ -65,13 +75,14 @@ void loop(){
     Serial.print(" | ");
     Serial.print((millis() - backlightOnTime)/1000 );
     Serial.println();
+   
     lcd.noBacklight(); //power down the backlight if no buttons have been pushed in awhile (configured as backlight_timeout in config.c)
   }
   if(totalMenuItems == 0 || specialUrl != "" || (millis() % 5000  == 0 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
     if(millis() - connectTimes[modeDeviceSwitcher] > ci[REBOOT_POLLING_TIMEOUT] * 1000 && millis() > ci[ALLOWANCE_FOR_BOOT] * 1000) {
       Serial.print("Too long to poll! Seconds:");
       Serial.println((millis() - connectTimes[modeDeviceSwitcher]) / 1000);
-      rebootEsp();
+      //rebootEsp();
     }
     if(millis() - timeOutForServerDataUpdates > 60 * 1000 && millis() - lastScreenInit  > ci[UI_HIATUS] * 1000 ) {  //every ci[UI_HIATUS] seconds of idle, reset screen
       lcd.init();
@@ -79,8 +90,11 @@ void loop(){
       lastScreenInit = millis();
     }
     if(deviceJson == "") {
+      Serial.println("before get device info");
       getDeviceInfo();
+      Serial.println("before set cursor");
       lcd.setCursor(0,1);
+      Serial.println("after set cursor");
       lcd.print("Getting device data");
     } else {
       if(temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
@@ -113,9 +127,10 @@ void loop(){
 
 void wiFiConnect() {
   if(WiFi.status() == WL_CONNECTED) {
+    //Serial.println("CONNECTED");
     return;
   }
-  const int NUM_WIFI_CREDENTIALS = 5;
+  const int NUM_WIFI_CREDENTIALS = 3;
   unsigned long lastDotTime = 0;
   unsigned long lastOfflineReconnectAttemptTime = millis();
   bool connected = false;
@@ -241,6 +256,7 @@ void getWeatherData() {
     clientGet.stop();
     return;
   } else {
+     Serial.println(localDataSource);
      Serial.println(url);
      clientGet.println("GET " + url + " HTTP/1.1");
      clientGet.print("Host: ");
@@ -296,8 +312,17 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
  
   String url;
   String remoteDatastring = (String)ci[WEATHER_DEVICE] + "*" + (String)ci[CONTROL_DEVICE] +  "*" + (String)millis();
-  url = String(cs[URL_GET]) + "?storagePassword=" + (String)cs[STORAGE_PASSWORD] + "&device_id=" + ci[DEVICE_ID] + "&mode=getDevices&data=" + encryptStoragePassword(remoteDatastring);
-
+  String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
+  //url = String(cs[URL_GET]) + "?k2=" + encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getdevices&data=" +  remoteDatastring;
+  url.reserve(256);
+  
+  url = cs[URL_GET];
+  url += "?k2=";
+  url += encryptedStoragePassword;
+  url += "&device_id=";
+  url += ci[DEVICE_ID];
+  url += "&mode=getdevices&data=";
+  url += remoteDatastring;
   
   int attempts = 0;
   while(!clientGet.connect(cs[HOST_GET], 80) && attempts < ci[CONNECTION_RETRY_NUMBER]) {
@@ -338,6 +363,7 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
       if(retLine.charAt(0) == '{') {
+        Serial.print("JSON: ");
         Serial.println(retLine);
         deviceJson = (String)retLine.c_str();
         DeserializationError error = deserializeJson(deviceJsonBuffer, deviceJson);
@@ -744,7 +770,7 @@ void moveCursorDown(){
 
 void toggleDevice(){
   if(currentMode == modeWeather) { //reboot the system if toggle is hit while we're looking at weather
-    rebootEsp();
+    //rebootEsp();
   }
   if(currentMode != modeDeviceSwitcher) {
     return;
