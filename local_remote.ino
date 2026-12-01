@@ -89,12 +89,12 @@ void loop(){
       lcd.noBacklight();
       lastScreenInit = millis();
     }
-    if(deviceJson == "") {
+    if(deviceJson == "") { //good, this makes sure we get deviceJson even if the connection fails or we get a rare permission error
       Serial.println("before get device info");
       getDeviceInfo();
-      Serial.println("before set cursor");
+      //Serial.println("before set cursor");
       lcd.setCursor(0,1);
-      Serial.println("after set cursor");
+      //Serial.println("after set cursor");
       lcd.print("Getting device data");
     } else {
       if(temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
@@ -367,7 +367,9 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
       if(retLine.charAt(0) == '{') {
         Serial.print("JSON: ");
         Serial.println(retLine);
-        deviceJson = (String)retLine.c_str();
+        if(retLine.indexOf("\"error\"") >= 0) { //only set deviceJson if it does not contain an explicit error
+          deviceJson = (String)retLine.c_str();
+        }
         DeserializationError error = deserializeJson(deviceJsonBuffer, deviceJson);
         String ipAddress;
         int deviceId;
