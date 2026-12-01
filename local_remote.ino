@@ -66,7 +66,7 @@ void setup(){
 void loop(){
   timeClient.update();
   if(millis() - (long)backlightOnTime > ci[BACKLIGHT_TIMEOUT] * 1000 && millis()/1000 - (long)backlightOnTime /1000  != 0) {
- 
+    /*
     Serial.print(millis());
     Serial.print(" | ");
     Serial.print(backlightOnTime);
@@ -75,7 +75,7 @@ void loop(){
     Serial.print(" | ");
     Serial.print((millis() - backlightOnTime)/1000 );
     Serial.println();
-   
+   */
     lcd.noBacklight(); //power down the backlight if no buttons have been pushed in awhile (configured as backlight_timeout in config.c)
   }
   if(totalMenuItems == 0 || specialUrl != "" || (millis() % 5000  == 0 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
@@ -285,7 +285,9 @@ void getWeatherData() {
       connectTimes[modeWeather] = millis();
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
-      if(retLine.indexOf('*') >0 && retLine.indexOf('|') >0) {
+      if(retLine.indexOf('*') >0) {
+        Serial.print("weather data: ");
+        Serial.println(retLine);
         String lineArray[1];
         String dataArray[3];
         splitString(retLine, '|', lineArray, 1);
@@ -385,7 +387,7 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
                 eepromData.weatherIpAddress[sizeof(eepromData.weatherIpAddress) - 1] = '\0';
                 eepromUpdateNeeded = true;
               }            
-            } else if(deviceId == (int)ci[CONTROL_DEVICE]){
+            } if(deviceId == (int)ci[CONTROL_DEVICE]){
               if(controlIpAddress != ipAddress){
                 controlIpAddress = ipAddress; 
                 const char* cString = controlIpAddress.c_str();
@@ -417,7 +419,8 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
  
   String url;
   String remoteDatastring = (String)millis();
-  url = String(cs[URL_GET]) + "?storage_password=" + (String)cs[STORAGE_PASSWORD] + "&device_id=" + ci[DEVICE_ID] + "&mode=getEnergyInfo&data=" + encryptStoragePassword(remoteDatastring) ;
+  String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
+  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getenergyinfo&data=" + remoteDatastring;
 
   
   int attempts = 0;
@@ -425,7 +428,6 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
     attempts++;
     delay(100);
   }
-  Serial.println();
   if (attempts >= ci[CONNECTION_RETRY_NUMBER]) {
     Serial.print("Solar info connection failed");
     clientGet.stop();
@@ -460,6 +462,7 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
       if(retLine.charAt(0) == '{') {
+        Serial.print("power JSON: ");
         Serial.println(retLine);
         String energyJson = (String)retLine.c_str();
         DeserializationError error = deserializeJson(energyJsonBuffer, energyJson);
@@ -534,13 +537,14 @@ void getControlFormData() {
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
       if(retLine.charAt(0) == '{') {
+        Serial.print("local data JSON: ");
         Serial.println(retLine);
         localCopyOfJson = (String)retLine.c_str();
         updateScreen(localCopyOfJson, 0, false); 
         receivedDataJson = true;
         break; 
       } else {
-        Serial.print("non-JSON line returned: ");
+        Serial.print("non-JSON local data line returned: ");
         Serial.println(retLine);
       }
     }
