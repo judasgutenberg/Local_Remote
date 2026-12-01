@@ -367,7 +367,7 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
       if(retLine.charAt(0) == '{') {
         Serial.print("JSON: ");
         Serial.println(retLine);
-        if(retLine.indexOf("\"error\"") >= 0) { //only set deviceJson if it does not contain an explicit error
+        if(retLine.indexOf("\"error\"") == -1) { //only set deviceJson if it does not contain an explicit error
           deviceJson = (String)retLine.c_str();
         }
         DeserializationError error = deserializeJson(deviceJsonBuffer, deviceJson);
