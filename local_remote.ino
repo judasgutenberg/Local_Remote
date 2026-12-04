@@ -215,6 +215,7 @@ void wiFiConnect() {
         Serial.printf("\nConnected to %s, IP: %s\n", wifiSsid, WiFi.localIP().toString().c_str());
       }
       ipAddress = WiFi.localIP().toString();
+      ourIpAddress = ipAddress;
       break;
     }
   }
@@ -485,11 +486,12 @@ void getControlFormData() {
   Serial.print("control ip address:");
   Serial.println(controlIpAddress);
   WiFiClient clientGet;
- 
+  bool actuallyJustADeviceStateToggle = false;
   String url;
   if(specialUrl != "") {
     url =  (String)specialUrl;
     specialUrl = "";
+    actuallyJustADeviceStateToggle = true;
   } else {
     url =  (String)"/readLocalData";
   }
@@ -505,6 +507,9 @@ void getControlFormData() {
     connectionFailureTime = millis();
     connectionFailureMode = true;
   } else {
+    if(actuallyJustADeviceStateToggle) {
+      return;
+    }
      connectionFailureTime = 0;
      connectionFailureMode = false;
      Serial.println(url);
@@ -538,16 +543,18 @@ void getControlFormData() {
       receivedData = true;
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
-      if(retLine.charAt(0) == '{') {
-        Serial.print("local data JSON: ");
-        Serial.println(retLine);
-        localCopyOfJson = (String)retLine.c_str();
-        updateScreen(localCopyOfJson, 0, false); 
-        receivedDataJson = true;
-        break; 
-      } else {
-        Serial.print("non-JSON local data line returned: ");
-        Serial.println(retLine);
+      if(!actuallyJustADeviceStateToggle) {
+        if(retLine.charAt(0) == '{') {
+          Serial.print("local data JSON: ");
+          Serial.println(retLine);
+          localCopyOfJson = (String)retLine.c_str();
+          updateScreen(localCopyOfJson, 0, false); 
+          receivedDataJson = true;
+          break; 
+        } else {
+          Serial.print("non-JSON local data line returned: ");
+          Serial.println(retLine);
+        }
       }
     }
   } //if (attempts >= connection_retry_number)....else....    
@@ -776,12 +783,15 @@ void moveCursorDown(){
 
 void toggleDevice(){
   if(currentMode == modeWeather) { //reboot the system if toggle is hit while we're looking at weather
-    //rebootEsp();
+    rebootEsp();
   }
   if(currentMode != modeDeviceSwitcher) {
     return;
   }
   Serial.print("TOGGLE! screen: ");
+  //updateScreen("", menuBegin, false);
+  //lcd.setCursor(0,0);
+  //lcd.print("Saving...");
   if(menuCursor > totalScreenLines - 1) {
     lcd.setCursor(0, totalScreenLines - 1);
     Serial.print(totalScreenLines - 1);
@@ -798,6 +808,7 @@ void toggleDevice(){
     sendDataToController(menuCursor, 0);
   }
   Serial.println((int)menuCursor);
+  
 }
 
 void advanceMode() {
