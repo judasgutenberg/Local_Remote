@@ -243,7 +243,7 @@ void getWeatherData() {
   const int httpGetPort = 80;
   String url;
   url = "/weatherdata";
-  String retLine = endpointRequest("weather info", modeWeather, 1, weatherIpAddress, url);
+  String retLine = endpointRequest("weather info", modeWeather, weatherIpAddress, url);
   String lineArray[1];
   String dataArray[3];
   splitString(retLine, '|', lineArray, 1);
@@ -272,16 +272,12 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   url += ci[DEVICE_ID];
   url += "&mode=getdevices&data=";
   url += remoteDatastring;
-  String retLine = endpointRequest("device info", -1, 0, cs[HOST_GET], url);
+  String retLine = endpointRequest("device info", -1, cs[HOST_GET], url);
   deviceJson = retLine;
   DeserializationError error = deserializeJson(deviceJsonBuffer, retLine);
- 
   String ipAddress;
   int deviceId;
- 
   bool eepromUpdateNeeded = false;
-  Serial.print("NUMBER: ");
-  Serial.println(deviceJsonBuffer["devices"].size());
   for(int i=0; i<deviceJsonBuffer["devices"].size(); i++) {
       ipAddress = (String)deviceJsonBuffer["devices"][i]["ip_address"];
       deviceId = (int)deviceJsonBuffer["devices"][i]["device_id"];
@@ -331,7 +327,7 @@ void getControlFormData() {
   } else {
     url =  (String)"/readLocalData";
   }
-  String retLine = endpointRequest("device control", modeDeviceSwitcher, 0,  controlIpAddress, url);
+  String retLine = endpointRequest("device control", modeDeviceSwitcher, controlIpAddress, url);
   if(!actuallyJustADeviceStateToggle || true) {
     updateScreen(retLine, 0, false); 
   }
@@ -343,7 +339,7 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
   url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getenergyinfo&data=" + remoteDatastring;
 
-  String retLine = endpointRequest("power", modePower, 0, cs[HOST_GET], url);
+  String retLine = endpointRequest("power", modePower, cs[HOST_GET], url);
   String energyJson = (String)retLine.c_str();
   DeserializationError error = deserializeJson(energyJsonBuffer, energyJson);
   pvPower = (int)energyJsonBuffer["energy_info"]["pv_power"];
@@ -352,7 +348,7 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
   loadPower = (int)energyJsonBuffer["energy_info"]["load_power"];   
 }
 
-String endpointRequest(String returnedType, int requestMode, int dataType, String host, String url) {
+String endpointRequest(String returnedType, int requestMode, String host, String url) {
   WiFiClient clientGet;
   int attempts = 0;
   String retLine = "";
@@ -398,11 +394,13 @@ String endpointRequest(String returnedType, int requestMode, int dataType, Strin
       if(retLine.charAt(0) == '{') {
         Serial.print(returnedType + " JSON: ");
         Serial.println(retLine);
-        if(dataType == 0){
+        if(requestMode != modeWeather){
           return retLine;
         }
-      } else if(retLine.indexOf('*') >0) {
-        if(dataType == 1){
+      } else if(retLine.indexOf('*') > 0) {
+        if(requestMode == modeWeather){
+          Serial.print(returnedType + " delimited data: ");
+          Serial.println(retLine);
           return retLine;
         }
       } else {
@@ -559,7 +557,7 @@ void updateScreen(String json, char startLine, bool withInit) { //handles the di
         }
       }
     }
-    Serial.print("total menu items:");
+    Serial.print("\ntotal menu items:");
     Serial.println((int)totalMenuItems);
     if(showTimingDebugInfo) {
       lcd.setCursor(17, 0);
