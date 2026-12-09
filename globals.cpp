@@ -75,6 +75,7 @@ String lastGoodKey = "";
 String fileToUpload;
 uint32_t fileUploadPosition = 0;
 char * deferredCommand = nullptr;
+uint32_t lastDidSomething = 0;
 
 WebSocketsClient webSocket;
 WiFiUDP ntpUDP; //i guess i need this for time lookup

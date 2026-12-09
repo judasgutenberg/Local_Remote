@@ -98,6 +98,7 @@ extern String lastGoodKey;
 extern String fileToUpload;
 extern uint32_t fileUploadPosition;
 extern char * deferredCommand;
+extern uint32_t lastDidSomething;
 
 extern WebSocketsClient webSocket;
 extern WiFiUDP ntpUDP;
