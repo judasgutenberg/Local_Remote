@@ -328,7 +328,7 @@ void getControlFormData() {
     url =  (String)"/readLocalData";
   }
   String retLine = endpointRequest("device control", modeDeviceSwitcher, controlIpAddress, url);
-  if(!actuallyJustADeviceStateToggle || true) {
+  if(!actuallyJustADeviceStateToggle) {
     updateScreen(retLine, 0, false); 
   }
 }
