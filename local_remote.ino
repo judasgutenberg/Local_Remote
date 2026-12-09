@@ -30,7 +30,7 @@ https://github.com/judasgutenberg/Esp8266_RemoteControl
 #include "globals.h"
 #include "utilities.h"
 
-
+int microDelay = 20;
 
 void setup(){
   initMasterDefaults();
@@ -78,7 +78,8 @@ void loop(){
    */
     lcd.noBacklight(); //power down the backlight if no buttons have been pushed in awhile (configured as backlight_timeout in config.c)
   }
-  if(totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > 5000 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
+  if(totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > ci[POLLING_GRANULARITY] && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
+    //Serial.println(millis());
     if(millis() - connectTimes[modeDeviceSwitcher] > ci[REBOOT_POLLING_TIMEOUT] * 1000 && millis() > ci[ALLOWANCE_FOR_BOOT] * 1000) {
       Serial.print("Too long to poll! Seconds:");
       Serial.println((millis() - connectTimes[modeDeviceSwitcher]) / 1000);
@@ -103,7 +104,6 @@ void loop(){
           lcd.print("Getting weather data");
         }
         getWeatherData();
-        updateTimes[modeWeather] = millis();
       }
       if (batPercent == -1000 || millis() - updateTimes[modePower] >  ci[ENERGY_UPDATE_INTERVAL] * 1000) { //get values every energy_update_interval (maybe 69) seconds, alright!
         if(batPercent == -1000) {
@@ -111,12 +111,10 @@ void loop(){
           lcd.print("Getting energy data");
         }
         getEnergyInfo();
-        updateTimes[modePower] = millis();
       } 
       if(updateTimes[modeDeviceSwitcher] == 0 || millis() - updateTimes[0] > ci[POLLING_GRANULARITY] * 1000) {
         Serial.println("get form data");
         getControlFormData();
-        updateTimes[modeDeviceSwitcher] = millis();
       }
     }
     lastDidSomething = millis();
@@ -242,78 +240,25 @@ void backlightOn() {
 }
 
 void getWeatherData() {
-  WiFiClient clientGet;
   const int httpGetPort = 80;
   String url;
   url = "/weatherdata";
-  const char* localDataSource = weatherIpAddress.c_str();
-  int attempts = 0;
-  while(!clientGet.connect(localDataSource, httpGetPort) && attempts < ci[CONNECTION_RETRY_NUMBER]) {
-    attempts++;
-    delay(100);
-  }
-  Serial.println();
-  if (attempts >= ci[CONNECTION_RETRY_NUMBER]) {
-    Serial.print("Weather info connection failed");
-    clientGet.stop();
-    return;
-  } else {
-     Serial.println(localDataSource);
-     Serial.println(url);
-     clientGet.println("GET " + url + " HTTP/1.1");
-     clientGet.print("Host: ");
-     clientGet.println(localDataSource);
-     clientGet.println("User-Agent: ESP8266/1.0");
-     clientGet.println("Accept-Encoding: identity");
-     clientGet.println("Connection: close\r\n\r\n");
-     unsigned long timeoutP = millis();
-     while (clientGet.available() == 0) {
-       if (millis() - timeoutP > 10000) {
-        if(clientGet.connect(localDataSource, httpGetPort)){
-         //timeOffset = timeOffset + timeSkewAmount; //in case two probes are stepping on each other, make this one skew a 20 seconds from where it tried to upload data
-         clientGet.println("GET / HTTP/1.1");
-         clientGet.print("Host: ");
-         clientGet.println(localDataSource);
-         clientGet.println("User-Agent: ESP8266/1.0");
-         clientGet.println("Accept-Encoding: identity");
-         clientGet.println("Connection: close\r\n\r\n");
-        }//if (clientGet.connect(
-        //clientGet.stop();
-        return;
-       } //if( millis() -  
-     }
-    delay(2); //see if this improved data reception. OMG IT TOTALLY WORKED!!!
-    while(clientGet.available()){
-      connectTimes[modeWeather] = millis();
-      String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
-      retLine.trim();
-      if(retLine.indexOf('*') >0) {
-        Serial.print("weather data: ");
-        Serial.println(retLine);
-        String lineArray[1];
-        String dataArray[3];
-        splitString(retLine, '|', lineArray, 1);
-        String firstLine = lineArray[0];
-        splitString(firstLine, '*', dataArray, 3);
-        Serial.println(firstLine);
-        oldTemperatureValue = temperatureValue;
-        oldHumidityValue = humidityValue;
-        oldPressureValue = pressureValue;
-        temperatureValue = dataArray[0].toDouble();
-        pressureValue = dataArray[1].toDouble();
-        humidityValue = dataArray[2].toDouble();
-      } else {
-        Serial.print("weather non-data line returned: ");
-        Serial.println(retLine);
-      }
-    }
-  }  
-  clientGet.stop();
+  String retLine = endpointRequest("weather info", modeWeather, 1, weatherIpAddress, url);
+  String lineArray[1];
+  String dataArray[3];
+  splitString(retLine, '|', lineArray, 1);
+  String firstLine = lineArray[0];
+  splitString(firstLine, '*', dataArray, 3);
+  Serial.println(firstLine);
+  oldTemperatureValue = temperatureValue;
+  oldHumidityValue = humidityValue;
+  oldPressureValue = pressureValue;
+  temperatureValue = dataArray[0].toDouble();
+  pressureValue = dataArray[1].toDouble();
+  humidityValue = dataArray[2].toDouble();
 }
 
 void getDeviceInfo() { //goes on the internet to get the latest ip addresses of the various things to connect to. otherwise get them from like EEPROM
-  WiFiClient clientGet;
- 
   String url;
   String remoteDatastring = (String)ci[WEATHER_DEVICE] + "*" + (String)ci[CONTROL_DEVICE] +  "*" + (String)millis();
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
@@ -327,160 +272,48 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   url += ci[DEVICE_ID];
   url += "&mode=getdevices&data=";
   url += remoteDatastring;
-  
-  int attempts = 0;
-  while(!clientGet.connect(cs[HOST_GET], 80) && attempts < ci[CONNECTION_RETRY_NUMBER]) {
-    attempts++;
-    delay(100);
-  }
-  Serial.println();
-  if (attempts >= ci[CONNECTION_RETRY_NUMBER]) {
-    Serial.print("Device info connection failed");
-    clientGet.stop();
-    return;
-  } else {
-     Serial.println(url);
-     clientGet.println("GET " + url + " HTTP/1.1");
-     clientGet.print("Host: ");
-     clientGet.println(cs[HOST_GET]);
-     clientGet.println("User-Agent: ESP8266/1.0");
-     clientGet.println("Accept-Encoding: identity");
-     clientGet.println("Connection: close\r\n\r\n");
-     unsigned long timeoutP = millis();
-     while (clientGet.available() == 0) {
-       if (millis() - timeoutP > 10000) {
-        if(clientGet.connect(cs[HOST_GET], 80)){
-         //timeOffset = timeOffset + timeSkewAmount; //in case two probes are stepping on each other, make this one skew a 20 seconds from where it tried to upload data
-         clientGet.println("GET / HTTP/1.1");
-         clientGet.print("Host: ");
-         clientGet.println(cs[HOST_GET]);
-         clientGet.println("User-Agent: ESP8266/1.0");
-         clientGet.println("Accept-Encoding: identity");
-         clientGet.println("Connection: close\r\n\r\n");
-        }//if (clientGet.connect(
-        //clientGet.stop();
-        return;
-       } //if( millis() -  
-     }
-    delay(2); //see if this improved data reception. OMG IT TOTALLY WORKED!!!
-    while(clientGet.available()){
-      String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
-      retLine.trim();
-      if(retLine.charAt(0) == '{') {
-        Serial.print("JSON: ");
-        Serial.println(retLine);
-        if(retLine.indexOf("\"error\"") == -1) { //only set deviceJson if it does not contain an explicit error
-          deviceJson = (String)retLine.c_str();
-        }
-        DeserializationError error = deserializeJson(deviceJsonBuffer, deviceJson);
-        String ipAddress;
-        int deviceId;
-        Serial.println((int)deviceJsonBuffer["devices"].size());
-        bool eepromUpdateNeeded = false;
-        for(int i=0; i<deviceJsonBuffer["devices"].size(); i++) {
-            ipAddress = (String)deviceJsonBuffer["devices"][i]["ip_address"];
-            deviceId = (int)deviceJsonBuffer["devices"][i]["device_id"];
-            Serial.print(ipAddress);
-            Serial.print(" ");
-            Serial.println(deviceId);
-            if(deviceId == (int)ci[WEATHER_DEVICE]){
-              if(weatherIpAddress != ipAddress){
-                weatherIpAddress = ipAddress; 
-                const char* cString = weatherIpAddress.c_str();
-                std::strncpy(eepromData.weatherIpAddress, cString, sizeof(eepromData.weatherIpAddress));
-                eepromData.weatherIpAddress[sizeof(eepromData.weatherIpAddress) - 1] = '\0';
-                eepromUpdateNeeded = true;
-              }            
-            } if(deviceId == (int)ci[CONTROL_DEVICE]){
-              if(controlIpAddress != ipAddress){
-                controlIpAddress = ipAddress; 
-                const char* cString = controlIpAddress.c_str();
-                std::strncpy(eepromData.controlIpAddress, cString, sizeof(eepromData.controlIpAddress));
-                eepromData.controlIpAddress[sizeof(eepromData.controlIpAddress) - 1] = '\0';
-                eepromUpdateNeeded = true;
-              }
-            }
-        }
-        if(eepromUpdateNeeded) {
-          EEPROM.put(0, eepromData);
-          if(!EEPROM.commit()){
-            Serial.println("Eeprom update failed.");
-          } else {
-            Serial.println("Eeprom update SUCCEEDED!!!!.");
-          }
-        }
-      } else {
-        Serial.print("device non-JSON line returned: ");
-        Serial.println(retLine);
-      }
-    }
-  }  
-  clientGet.stop();
-}
-
-void getEnergyInfo() { //goes on the internet to get the latest solar energy data for display
-  WiFiClient clientGet;
+  String retLine = endpointRequest("device info", -1, 0, cs[HOST_GET], url);
+  deviceJson = retLine;
+  DeserializationError error = deserializeJson(deviceJsonBuffer, retLine);
  
-  String url;
-  String remoteDatastring = (String)millis();
-  String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
-  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getenergyinfo&data=" + remoteDatastring;
-
-  
-  int attempts = 0;
-  while(!clientGet.connect(cs[HOST_GET], 80) && attempts < ci[CONNECTION_RETRY_NUMBER]) {
-    attempts++;
-    delay(100);
-  }
-  if (attempts >= ci[CONNECTION_RETRY_NUMBER]) {
-    Serial.print("Solar info connection failed");
-    clientGet.stop();
-    return;
-  } else {
-     Serial.println(url);
-     clientGet.println("GET " + url + " HTTP/1.1");
-     clientGet.print("Host: ");
-     clientGet.println(cs[HOST_GET]);
-     clientGet.println("User-Agent: ESP8266/1.0");
-     clientGet.println("Accept-Encoding: identity");
-     clientGet.println("Connection: close\r\n\r\n");
-     unsigned long timeoutP = millis();
-     while (clientGet.available() == 0) {
-       if (millis() - timeoutP > 10000) {
-        if(clientGet.connect(cs[HOST_GET], 80)){
-         //timeOffset = timeOffset + timeSkewAmount; //in case two probes are stepping on each other, make this one skew a 20 seconds from where it tried to upload data
-         clientGet.println("GET / HTTP/1.1");
-         clientGet.print("Host: ");
-         clientGet.println(cs[HOST_GET]);
-         clientGet.println("User-Agent: ESP8266/1.0");
-         clientGet.println("Accept-Encoding: identity");
-         clientGet.println("Connection: close\r\n\r\n");
-        }//if (clientGet.connect(
-        //clientGet.stop();
-        return;
-       } //if( millis() -  
-     }
-    delay(2); //see if this improved data reception. OMG IT TOTALLY WORKED!!!
-    while(clientGet.available()){
-      connectTimes[modePower] = millis();
-      String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
-      retLine.trim();
-      if(retLine.charAt(0) == '{') {
-        Serial.print("power JSON: ");
-        Serial.println(retLine);
-        String energyJson = (String)retLine.c_str();
-        DeserializationError error = deserializeJson(energyJsonBuffer, energyJson);
-        pvPower = (int)energyJsonBuffer["energy_info"]["pv_power"];
-        batPower = (int)energyJsonBuffer["energy_info"]["bat_power"];
-        batPercent = (int)energyJsonBuffer["energy_info"]["bat_percent"];
-        loadPower = (int)energyJsonBuffer["energy_info"]["load_power"];
-      } else {
-        Serial.print("power non-JSON line returned: ");
-        Serial.println(retLine);
+  String ipAddress;
+  int deviceId;
+ 
+  bool eepromUpdateNeeded = false;
+  Serial.print("NUMBER: ");
+  Serial.println(deviceJsonBuffer["devices"].size());
+  for(int i=0; i<deviceJsonBuffer["devices"].size(); i++) {
+      ipAddress = (String)deviceJsonBuffer["devices"][i]["ip_address"];
+      deviceId = (int)deviceJsonBuffer["devices"][i]["device_id"];
+      Serial.print(ipAddress);
+      Serial.print(" ");
+      Serial.println(deviceId);
+      if(deviceId == (int)ci[WEATHER_DEVICE]){
+        if(weatherIpAddress != ipAddress){
+          weatherIpAddress = ipAddress; 
+          const char* cString = weatherIpAddress.c_str();
+          std::strncpy(eepromData.weatherIpAddress, cString, sizeof(eepromData.weatherIpAddress));
+          eepromData.weatherIpAddress[sizeof(eepromData.weatherIpAddress) - 1] = '\0';
+          eepromUpdateNeeded = true;
+        }            
+      } if(deviceId == (int)ci[CONTROL_DEVICE]){
+        if(controlIpAddress != ipAddress){
+          controlIpAddress = ipAddress; 
+          const char* cString = controlIpAddress.c_str();
+          std::strncpy(eepromData.controlIpAddress, cString, sizeof(eepromData.controlIpAddress));
+          eepromData.controlIpAddress[sizeof(eepromData.controlIpAddress) - 1] = '\0';
+          eepromUpdateNeeded = true;
+        }
       }
+  }
+  if(eepromUpdateNeeded) {
+    EEPROM.put(0, eepromData);
+    if(!EEPROM.commit()){
+      Serial.println("Eeprom update failed.");
+    } else {
+      Serial.println("Eeprom update SUCCEEDED!!!!.");
     }
-  }  
-  clientGet.stop();
+  }
 }
 
 void getControlFormData() {
@@ -498,72 +331,88 @@ void getControlFormData() {
   } else {
     url =  (String)"/readLocalData";
   }
-  Serial.println(url);
-  int attempts = 0;
-  while(!clientGet.connect(controlIpAddress, 80) && attempts < ci[CONNECTION_RETRY_NUMBER]) {
-    attempts++;
-    delay(2);
+  String retLine = endpointRequest("device control", modeDeviceSwitcher, 0,  controlIpAddress, url);
+  if(!actuallyJustADeviceStateToggle || true) {
+    updateScreen(retLine, 0, false); 
   }
-  Serial.println();
+}
+
+void getEnergyInfo() { //goes on the internet to get the latest solar energy data for display
+  String url;
+  String remoteDatastring = (String)millis();
+  String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
+  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getenergyinfo&data=" + remoteDatastring;
+
+  String retLine = endpointRequest("power", modePower, 0, cs[HOST_GET], url);
+  String energyJson = (String)retLine.c_str();
+  DeserializationError error = deserializeJson(energyJsonBuffer, energyJson);
+  pvPower = (int)energyJsonBuffer["energy_info"]["pv_power"];
+  batPower = (int)energyJsonBuffer["energy_info"]["bat_power"];
+  batPercent = (int)energyJsonBuffer["energy_info"]["bat_percent"];
+  loadPower = (int)energyJsonBuffer["energy_info"]["load_power"];   
+}
+
+String endpointRequest(String returnedType, int requestMode, int dataType, String host, String url) {
+  WiFiClient clientGet;
+  int attempts = 0;
+  String retLine = "";
+  while(!clientGet.connect(host, 80) && attempts < ci[CONNECTION_RETRY_NUMBER]) {
+    attempts++;
+    delay(100);
+  }
   if (attempts >= ci[CONNECTION_RETRY_NUMBER]) {
-    Serial.print("Connection failed");
-    connectionFailureTime = millis();
-    connectionFailureMode = true;
+    Serial.print(returnedType + " connection failed");
+    clientGet.stop();
+    return "";
   } else {
-    if(actuallyJustADeviceStateToggle) {
-      //return;
-    }
-     connectionFailureTime = 0;
-     connectionFailureMode = false;
      Serial.println(url);
      clientGet.println("GET " + url + " HTTP/1.1");
      clientGet.print("Host: ");
-     clientGet.println(controlIpAddress);
+     clientGet.println(host.c_str());
      clientGet.println("User-Agent: ESP8266/1.0");
      clientGet.println("Accept-Encoding: identity");
      clientGet.println("Connection: close\r\n\r\n");
      unsigned long timeoutP = millis();
      while (clientGet.available() == 0) {
        if (millis() - timeoutP > 10000) {
-        if(clientGet.connect(controlIpAddress, 80)){
+        if(clientGet.connect(cs[HOST_GET], 80)){
          //timeOffset = timeOffset + timeSkewAmount; //in case two probes are stepping on each other, make this one skew a 20 seconds from where it tried to upload data
          clientGet.println("GET / HTTP/1.1");
          clientGet.print("Host: ");
-         clientGet.println(controlIpAddress);
+         clientGet.println(host.c_str());
          clientGet.println("User-Agent: ESP8266/1.0");
          clientGet.println("Accept-Encoding: identity");
          clientGet.println("Connection: close\r\n\r\n");
         }//if (clientGet.connect(
         //clientGet.stop();
-        return;
+        break;
        } //if( millis() -  
      }
-    delay(1); //see if this improved data reception. OMG IT TOTALLY WORKED!!!
-    bool receivedData = false;
-    bool receivedDataJson = false;
+    delay(microDelay); //see if this improved data reception. OMG IT TOTALLY WORKED!!!
     while(clientGet.available()){
-      connectTimes[modeDeviceSwitcher] = millis();
-      receivedData = true;
+      if(requestMode > -1) {
+        connectTimes[requestMode] = millis();
+      }
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
-      if(!actuallyJustADeviceStateToggle || true) {
-        if(retLine.charAt(0) == '{') {
-          Serial.print("local data JSON: ");
-          Serial.println(retLine);
-          localCopyOfJson = (String)retLine.c_str();
-          updateScreen(localCopyOfJson, 0, false); 
-          receivedDataJson = true;
-          break; 
-        } else {
-          Serial.print("non-JSON local data line returned: ");
-          Serial.println(retLine);
+      if(retLine.charAt(0) == '{') {
+        Serial.print(returnedType + " JSON: ");
+        Serial.println(retLine);
+        if(dataType == 0){
+          return retLine;
         }
+      } else if(retLine.indexOf('*') >0) {
+        if(dataType == 1){
+          return retLine;
+        }
+      } else {
+        Serial.print(returnedType +  " non-JSON line returned: ");
+        Serial.println(retLine);
       }
     }
-  } //if (attempts >= connection_retry_number)....else....    
-  Serial.println("\r>>> Closing host for json: ");
-  Serial.println(controlIpAddress);
+  }  
   clientGet.stop();
+  return "";
 }
 
 void updateScreen(String json, char startLine, bool withInit) { //handles the display of everything
