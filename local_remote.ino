@@ -65,6 +65,7 @@ void setup(){
   
 void loop(){
   timeClient.update();
+  //Serial.println(responseBuffer);
   if(millis() - (long)backlightOnTime > ci[BACKLIGHT_TIMEOUT] * 1000 && millis()/1000 - (long)backlightOnTime /1000  != 0) {
     /*
     Serial.print(millis());
@@ -91,42 +92,87 @@ void loop(){
       lastScreenInit = millis();
     }
     if(deviceJson == "") { //good, this makes sure we get deviceJson even if the connection fails or we get a rare permission error
-      Serial.println("before get device info");
+      //Serial.println("before get device info");
       getDeviceInfo();
       //Serial.println("before set cursor");
       lcd.setCursor(0,1);
       //Serial.println("after set cursor");
       lcd.print("Getting device data");
     } else {
-      if(temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
-        if(temperatureValue == -100) {
-          lcd.setCursor(0,2);
-          lcd.print("Getting weather data");
+      if(responseBuffer == "" && fastResponseBuffer == ""  && lastCommandLogId == 0) {
+        if( millis() - updateTimes[modeControlPoll] > ci[POLLING_GRANULARITY] * 1000) {
+          controlPoll();
+          updateTimes[modeControlPoll] = millis();
+        } else if(temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
+          if(temperatureValue == -100) {
+            lcd.setCursor(0,2);
+            lcd.print("Getting weather data");
+          }
+          getWeatherData();
+        } else if (batPercent == -1000 || millis() - updateTimes[modePower] >  ci[ENERGY_UPDATE_INTERVAL] * 1000) { //get values every energy_update_interval (maybe 69) seconds, alright!
+          if(batPercent == -1000) {
+            lcd.setCursor(0,3);
+            lcd.print("Getting energy data");
+          }
+          getEnergyInfo();
+        } 
+        if(updateTimes[modeDeviceSwitcher] == 0 || millis() - updateTimes[0] > ci[POLLING_GRANULARITY] * 1000) {
+          Serial.println("get form data");
+          if(lastCommandLogId == 0) {
+            getControlFormData();
+          }
         }
-        getWeatherData();
-      }
-      if (batPercent == -1000 || millis() - updateTimes[modePower] >  ci[ENERGY_UPDATE_INTERVAL] * 1000) { //get values every energy_update_interval (maybe 69) seconds, alright!
-        if(batPercent == -1000) {
-          lcd.setCursor(0,3);
-          lcd.print("Getting energy data");
-        }
-        getEnergyInfo();
-      } 
-      if(updateTimes[modeDeviceSwitcher] == 0 || millis() - updateTimes[0] > ci[POLLING_GRANULARITY] * 1000) {
-        Serial.println("get form data");
-        getControlFormData();
+        lastDidSomething = millis();
       }
     }
-    lastDidSomething = millis();
+    
   }
+
+  if(lastCommandLogId > 0 || responseBuffer != "" || fastResponseBuffer != "") {
+    if(outputMode == 3) { //the websocket output mode
+      if(webSocket.isConnected() && fastResponseBuffer != "") {
+        String outgoing = fastResponseBuffer;
+        fastResponseBuffer = "";
+        webSocket.sendTXT(outgoing);
+        //have to handle websocket deferred command here
+        if (deferredCommand && deferredCommand[0] != '\0') {
+          yield();
+          runCommand(deferredCommand, true);
+          //normally i would think we should also delete deferredCommand, but in this case it always produces a restart
+        }
+        //lastCommandLogId = 0;//if we had a lastCommandLogId, zero it out. might need to revisit --we revisited and decided not to
+      }
+    } else {
+      if(lastCommandLogId > 0) {
+        String stringToSend = responseBuffer + "\n" + lastCommandLogId;
+        if(consecutiveCommandOuts > 10) { //too many commandout; something bad happened with current command
+          stringToSend = F("Command auto-aborted\n") +  String(lastCommandLogId);
+          //Serial.println("....................");
+          //Serial.println(stringToSend);
+          consecutiveCommandOuts = 0;
+        }
+        String commandResponse = sendCommandOutput(stringToSend, "commandout");
+        //Serial.print("COMMAND RESPONSE: ");
+        //Serial.println(commandResponse);
+        if(commandResponse != ""){
+          responseBuffer = "";
+          lastCommandLogId = 0;
+          outputMode = oldOutputMode;
+        }
+      } else {
+        responseBuffer = "";
+      }
+    }
+  }
+      
 }
 
-
-
-
+/////////////////////////////////////////////////////
 void wiFiConnect() {
   if(WiFi.status() == WL_CONNECTED) {
-    //Serial.println("CONNECTED");
+    if(ci[DEBUG] > 1) {
+      textOut(F("CONNECTED\n"));
+    }
     return;
   }
   const int NUM_WIFI_CREDENTIALS = 3;
@@ -145,7 +191,7 @@ void wiFiConnect() {
     if (wifiSsid && wifiSsid[0] != '\0') {
       validWiFiAttempts++;
       if(ci[DEBUG] > 1) {
-        Serial.printf("\nAttempting WiFi connection to: %s\n", wifiSsid);
+        textOut(F("\nAttempting WiFi connection to: ") +   String(wifiSsid) + "\n");
       }
       WiFi.disconnect(true);
       unsigned long disconnectTime = millis();
@@ -221,7 +267,7 @@ void wiFiConnect() {
   if (!connected) {
     if(validWiFiAttempts > 0) {
       if(ci[DEBUG] > 1) {
-        Serial.println(F("\nAll WiFi attempts failed."));
+        textOut(F("\nAll WiFi attempts failed.\n"));
       }
     }
  
@@ -234,10 +280,10 @@ void wiFiConnect() {
   }
 }
 
-void backlightOn() {
-  lcd.backlight();
-  backlightOnTime = millis();
-}
+
+///////////////////////////////////
+//Functions that hit web endpoints
+//////////////////////////////////
 
 void getWeatherData() {
   const int httpGetPort = 80;
@@ -249,7 +295,7 @@ void getWeatherData() {
   splitString(retLine, '|', lineArray, 1);
   String firstLine = lineArray[0];
   splitString(firstLine, '*', dataArray, 3);
-  Serial.println(firstLine);
+  //Serial.println(firstLine);
   oldTemperatureValue = temperatureValue;
   oldHumidityValue = humidityValue;
   oldPressureValue = pressureValue;
@@ -264,7 +310,6 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
   //url = String(cs[URL_GET]) + "?k2=" + encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getdevices&data=" +  remoteDatastring;
   url.reserve(256);
-  
   url = cs[URL_GET];
   url += "?k2=";
   url += encryptedStoragePassword;
@@ -281,9 +326,13 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   for(int i=0; i<deviceJsonBuffer["devices"].size(); i++) {
       ipAddress = (String)deviceJsonBuffer["devices"][i]["ip_address"];
       deviceId = (int)deviceJsonBuffer["devices"][i]["device_id"];
-      Serial.print(ipAddress);
-      Serial.print(" ");
-      Serial.println(deviceId);
+      if(ci[DEBUG] > 6){
+          textOut(ipAddress);
+          textOut(": ");
+          textOut(String(deviceId));
+          textOut("\n");
+      }
+      
       if(deviceId == (int)ci[WEATHER_DEVICE]){
         if(weatherIpAddress != ipAddress){
           weatherIpAddress = ipAddress; 
@@ -305,21 +354,25 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   if(eepromUpdateNeeded) {
     EEPROM.put(0, eepromData);
     if(!EEPROM.commit()){
-      Serial.println("Eeprom update failed.");
+      if(ci[DEBUG] > 3) {
+        textOut(F("Eeprom update failed.\n"));
+      }
     } else {
-      Serial.println("Eeprom update SUCCEEDED!!!!.");
+      if(ci[DEBUG] > 3) {
+        textOut(F("Eeprom update SUCCEEDED.\n"));
+      }
     }
   }
 }
 
 void getControlFormData() {
-  Serial.print("control ip address:");
-  Serial.println(controlIpAddress);
+  //Serial.print("control ip address:");
+  //Serial.println(controlIpAddress);
   WiFiClient clientGet;
   bool actuallyJustADeviceStateToggle = false;
   String url;
-  Serial.print("SPECIAL URL: ");
-  Serial.println(specialUrl);
+  //Serial.print("SPECIAL URL: ");
+  //Serial.println(specialUrl);
   if(specialUrl != "") {
     url =  (String)specialUrl;
     specialUrl = "";
@@ -338,7 +391,6 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
   String remoteDatastring = (String)millis();
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
   url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getenergyinfo&data=" + remoteDatastring;
-
   String retLine = endpointRequest("power", modePower, cs[HOST_GET], url);
   String energyJson = (String)retLine.c_str();
   DeserializationError error = deserializeJson(energyJsonBuffer, energyJson);
@@ -346,6 +398,36 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
   batPower = (int)energyJsonBuffer["energy_info"]["bat_power"];
   batPercent = (int)energyJsonBuffer["energy_info"]["bat_percent"];
   loadPower = (int)energyJsonBuffer["energy_info"]["load_power"];   
+}
+
+void controlPoll() {
+  String url;
+  String remoteDatastring =  "||||||0*-1*0*" + ourIpAddress + "*1*1*0*0|1|" + joinPinMapValsOnDelimiter("*");
+  String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
+  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=savedata&data=" + remoteDatastring;
+  String retLine = endpointRequest("control poll", modeControlPoll, cs[HOST_GET], url);
+}
+
+
+String  sendCommandOutput(String stringToSend, String modeType){
+  String returnValue;
+  String url; 
+  url.reserve(256);
+  String encryptedStoragePassword = encryptStoragePassword(stringToSend);
+  url = cs[URL_GET];
+  url += "?k2=";
+  url += encryptedStoragePassword;
+  url += "&device_id=";
+  url += ci[DEVICE_ID];
+  url += "&mode=" + modeType + "&data=";
+  url += urlEncode(stringToSend, true);
+  returnValue = endpointRequest("command out", -1, cs[HOST_GET], url);
+  if(returnValue != "") {
+    if(returnValue.indexOf("\"error\"") < 0) {
+      return returnValue;
+    }
+  }
+  return "";
 }
 
 String endpointRequest(String returnedType, int requestMode, String host, String url) {
@@ -357,11 +439,16 @@ String endpointRequest(String returnedType, int requestMode, String host, String
     delay(100);
   }
   if (attempts >= ci[CONNECTION_RETRY_NUMBER]) {
-    Serial.print(returnedType + " connection failed");
+    if(ci[DEBUG] > 3) {
+       textOut(returnedType + F(" connection failed"));
+    }
     clientGet.stop();
     return "";
   } else {
-     Serial.println(url);
+      if(ci[DEBUG] > 3) {
+         textOut(url);
+         textOut("\n");
+      }
      clientGet.println("GET " + url + " HTTP/1.1");
      clientGet.print("Host: ");
      clientGet.println(host.c_str());
@@ -392,25 +479,97 @@ String endpointRequest(String returnedType, int requestMode, String host, String
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
       if(retLine.charAt(0) == '{') {
-        Serial.print(returnedType + " JSON: ");
-        Serial.println(retLine);
+        if(ci[DEBUG] > 4) {
+          textOut(returnedType + F(" JSON: "));
+          textOut(retLine);
+          textOut("\n");
+        }
         if(requestMode != modeWeather){
-          return retLine;
+          if(retLine.indexOf("\"error\"") < 0) {
+            return retLine;
+          }
         }
       } else if(retLine.indexOf('*') > 0) {
         if(requestMode == modeWeather){
-          Serial.print(returnedType + " delimited data: ");
-          Serial.println(retLine);
+          if(ci[DEBUG] > 4) {
+            textOut(returnedType + F(" delimited data: "));
+            textOut(retLine);
+            textOut("\n");
+          }
           return retLine;
         }
+      } else if (retLine.charAt(0) == '|' && retLine.charAt(1) == '!' || retLine.charAt(0) == '!' ) {
+          //instant commands coming from the backend will have a commandId set to -2.  the absolute value of that, 2, ends up being the outputMode
+          if(retLine.charAt(0) != '!') {
+            retLine = retLine.substring(1); //i am dubious, but the command strings are coming in beginning with "|!"
+          }
+          //Serial.print(returnedType + " delimited data for command: ");
+          //Serial.println(retLine);
+          int len = retLine.length();
+          char *buf = (char*)malloc(len + 1);
+          memcpy(buf, retLine.c_str(), len);
+          buf[len] = '\0';
+          char *line = buf;
+      
+          if (ci[DEBUG] > 4) {
+            textOut(F("delimited: "));
+            textOut(String(line));
+            textOut("\n");
+          }
+          // split in-place on '!'
+          char *parts[3] = {0};
+          int part = 0;
+          parts[part++] = line;
+          if (ci[DEBUG] > 12) {
+            textOut(F("before line parse loop\n"));
+          }
+          for (char *p = line; *p && part < 3; p++) {
+            yield();
+            if (*p == '!') {
+              *p = '\0';
+              parts[part++] = p + 1;
+            }
+          }
+          if (lastCommandLogId == 0 && part > 2) {
+            lastCommandLogId = strtoul(parts[2], NULL, 10);
+            if (lastCommandLogId > 0) {
+              //canSleep = false;
+              //deferredCanSleep = true;
+            //} else if (deferredCanSleep) {
+              //canSleep = true;
+              //deferredCanSleep = false;
+            }
+            // build "!command" WITHOUT String
+            char cmdBuf[128];
+            cmdBuf[0] = '!';
+            strncpy(cmdBuf + 1, parts[1] ? parts[1] : "", sizeof(cmdBuf) - 2);
+            cmdBuf[sizeof(cmdBuf) - 1] = '\0';
+            //Serial.println("1:---------------------");
+            //Serial.println(cmdBuf);
+            runCommand(cmdBuf, false);
+          }
+          
       } else {
-        Serial.print(returnedType +  " non-JSON line returned: ");
-        Serial.println(retLine);
+        if(ci[DEBUG] > 4) {
+           textOut(returnedType +  F(" non-JSON line returned: "));
+           textOut(retLine);
+           textOut("\n");
+        }
       }
     }
   }  
   clientGet.stop();
   return "";
+}
+
+
+///////////////////////////////////
+///screen, etc///////////////////
+////////////////////////////////
+
+void backlightOn() {
+  lcd.backlight();
+  backlightOnTime = millis();
 }
 
 void updateScreen(String json, char startLine, bool withInit) { //handles the display of everything
@@ -920,8 +1079,17 @@ void handleCommand(String input, bool deferred) {
       // ?? Capability checks
  
  
+      /*
+      // ? Deferred requirement check (if you want it enforced)
+      if ((cfg & CFG_REQ_DEFER) && !deferred) {
+        textOut(F("Error: Command must be deferred\n"));
+        return;
+      }
+      */
+      // ? All checks passed, execute
+      commands[i].handler(results, resultCount, deferred);
+      return;
     }
- 
   }
   textOut(F("Command '") + input + F("' does not exist\n"));
 }
@@ -1040,4 +1208,19 @@ int32_t loadCommandStateVersion(int dataToReturn) {
 //end of command functions
 ///////////////////////////////////////////////
 
- 
+
+
+ //serial.swap() does not take an absolute state like we need it to, so we set or clear the global serialSwapped
+void serialSwap(int8_t value) {
+  if(!serialSwapped) {
+    if(value != 0) {
+      serialSwapped = 1;
+      Serial.swap();
+    }
+  } else {
+     if(value == 0) {
+      serialSwapped = 0;
+      Serial.swap();
+    }
+  }
+}
