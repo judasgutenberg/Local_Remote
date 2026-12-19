@@ -6,7 +6,6 @@
 // Function pointer type
 typedef void (*CommandHandler)(String* args, int argCount, bool deferred);
 
-// Struct definition
 struct CommandDef {
   const char* name;
   CommandHandler handler;

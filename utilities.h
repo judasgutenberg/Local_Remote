@@ -53,8 +53,7 @@ void bytesToHex(const uint8_t* data, size_t length, char spacerChar, char* outBu
 
 bool urlExists(const char* url);
 
-
-
+String joinPinMapValsOnDelimiter(String delimiter); 
 
 
 

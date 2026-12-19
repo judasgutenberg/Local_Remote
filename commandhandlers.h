@@ -8,6 +8,9 @@
 #include "filefunctions.h"
  
 #include "commandregistry.h"
+#include "i2cslave.h"
+#include "rtcfunctions.h"
+#include "slaveupdate.h"
 
 #include <ESP8266WiFi.h>
 #include <WiFiClient.h>
@@ -61,6 +64,10 @@ void cmdGetSlaveGPIO(String* param, int argCount, bool deferred);
 
 void cmdInitSensors(String* param, int argCount, bool deferred);
 void cmdVersion(String* param, int argCount, bool deferred);
+void cmdPrint(String* param, int argCount, bool deferred);
+
+
+
 void cmdRunSlaveSketch(String* param, int argCount, bool deferred);
 void cmdRunSlaveBootloader(String* param, int argCount, bool deferred);
 void cmdPetWatchdog(String* param, int argCount, bool deferred);

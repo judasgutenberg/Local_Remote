@@ -672,3 +672,33 @@ bool urlExists(const char* url) {
 
   return (code == HTTP_CODE_OK);
 }
+
+//////////////////////////////////////
+String joinPinMapValsOnDelimiter(String delimiter) {
+  /*
+   * //this was doing the ordering wrong:
+  
+  String out = "";
+  int count = 0;
+  int total = pinMap.size();
+
+  for (const auto& kv : pinMap) {
+    out += String(kv.second);
+    if (count < total - 1) {
+      out += delimiter;
+    }
+    count++;
+  }
+   */
+  String out = "";
+  int count = 0;
+  for(int i=0; i<pinMap.size(); i++) {
+    out += String(pinMap[pinList[i]]);
+    if(count < pinMap.size()-1) {
+        out += delimiter;
+        count++;
+    }
+  }
+
+  return out;
+}

@@ -10,9 +10,13 @@ void cmdDeferredReboot(String* param, int argCount, bool deferred) {
   }
 }
 
-
 void cmdRebootMasterFromSlave(String* param, int argCount, bool deferred) {
- 
+  if(!deferred) {
+    textOut(F("Slave instigating master reboot... \n"));
+    //notYetDeferred();
+  } else {
+    requestLong(ci[SLAVE_I2C], 134);
+  }
 }
 
 
@@ -26,13 +30,73 @@ void cmdLocalUpdateFirmware(String* param, int argCount, bool deferred) {
 }
 
 void cmdUpdateFirmware(String* param, int argCount, bool deferred) {
- 
+  if(!deferred) {
+    textOut(F("Attempting firmware update...\n"));
+    //notYetDeferred();
+  } else {
+    millisAtPossibleReboot = millis();
+    String rest = param[0];
+    rest.trim(); //this should contain a url for new firmware.  if it begins with "/" assume it is on the same host as everything else
+    String flashUrl = "";
+    if(rest.startsWith("http://")) { //if we get a full url
+      flashUrl = rest;
+    } else if(rest.charAt(0) == '/') {
+      flashUrl = "http://" + String(cs[HOST_GET]) + rest; //my firmware has an aversion to https!
+    } else { //get the flash file from the backend using its security system, pulling it from the flash update directory, wherever it happens to be
+      String encryptedStoragePassword = encryptStoragePassword(rest);
+      flashUrl = "http://" + String(cs[HOST_GET]) + String(cs[URL_GET]) + "?k2=" + encryptedStoragePassword + "&architecture=" + architecture + "&device_id=" + ci[DEVICE_ID] + "&mode=reflash&data=" + urlEncode(rest, true);  
+    }
+    String possibleResult;
+    //setSlaveLong(1, VERSION);
+    //saveCommandState(lastCommandLogId, VERSION);
+    if(urlExists(flashUrl.c_str())){
+       t_httpUpdate_return ret = ESPhttpUpdate.update(clientGet, flashUrl.c_str());
+       switch (ret) {
+        case HTTP_UPDATE_FAILED:
+          possibleResult = F("Update failed; error (") + String(ESPhttpUpdate.getLastError()) + ") " + ESPhttpUpdate.getLastErrorString() + "\n";
+          //textOut(possibleResult);
+          possibleEndingMessage = possibleResult;
+          break;
+      
+        case HTTP_UPDATE_NO_UPDATES:
+          possibleResult = F("No update available\n");
+          //textOut(possibleResult);
+          possibleEndingMessage = possibleResult;
+          break;
+      
+        case HTTP_UPDATE_OK:
+          possibleResult = F("Update successful; rebooting...\n");
+          //textOut(possibleResult);
+          possibleEndingMessage = possibleResult;
+          break;
+      }
+    } else {
+      possibleResult = flashUrl + F(" does not exist; no action taken\n");
+      //textOut(possibleEndingMessage);
+      possibleEndingMessage = possibleResult;
+    }
+  }
 }
 
 /////////////////////
 
 void cmdBeforeBoot(String* param, int argCount, bool deferred) {
- 
+  textOut(F("Apparent bad reboot count: "));
+  textOut(String(rtc.rebootCount));
+  textOut(F(", millis up: "));
+  textOut(String(rtc.lastMillis));
+
+  textOut(F(", version: "));
+  textOut(String(rtc.lastVersion));
+  textOut(F(", last commandLogId: "));
+  textOut(String(rtc.lastCommandLogId));
+  textOut(F(", last commandId: "));
+  textOut(String(rtc.lastCommandId));
+  textOut(F(", last commandType: "));
+  textOut(String(rtc.lastCommandType));
+  textOut(F(", useHardcodedConfig: "));
+  textOut(String(rtc.useHardcodedConfig));
+  textOut("\n");
 }
 
 void cmdQuitSafeMode(String* param, int argCount, bool deferred) {
@@ -41,7 +105,21 @@ void cmdQuitSafeMode(String* param, int argCount, bool deferred) {
 }
 
 void cmdSetPreboot(String* param, int argCount, bool deferred) {
- 
+  int loc = param[0].toInt();
+  uint32_t value = param[1].toInt();
+  if(loc == 1) {
+    rtc.lastVersion = value;
+  } else if (loc == 2)  {
+    rtc.lastCommandId = value;
+  } else if (loc == 3)  {
+    rtc.lastCommandType = value;
+  } else if (loc == 4)  {
+    rtc.useHardcodedConfig = value;
+  } else {
+    rtc.lastCommandLogId = value;
+  }
+  rtcWrite(rtc);
+  textOut(F("Preboot set\n"));
 }
 ////////////////////
 
@@ -84,15 +162,35 @@ void cmdResetFastCom(String* param, int argCount, bool deferred) {
 
 //////////////////////
 void cmdSetGPIO(String* param, int argCount, bool deferred){
- 
+  int pinNumber = param[0].toInt();
+  int value = param[1].toInt();
+  auto it = pinMap.find(String(pinNumber));
+  if(it == pinMap.end()) {
+    pinMode(pinNumber, OUTPUT);
+    digitalWrite(pinNumber, value);
+    textOut(F("GPIO pin #") + String(pinNumber) + F(" set to: ") +  String(value));
+  } else {
+    textOut(F("Cannot set GPIO pin #") + String(pinNumber) + F(" because it is controlled by a device feature\n"));
+  }
+  
 }
 
 void cmdSetSlaveGPIO(String* param, int argCount, bool deferred){
- 
+  int pinNumber = param[0].toInt();
+  int value = param[1].toInt();
+  auto it = pinMap.find(String(pinNumber));
+  if(it == pinMap.end()) {
+    setPinValueOnSlave(ci[SLAVE_I2C], (char)pinNumber, (char)value);
+    textOut(F("GPIO pin #") + String(pinNumber) + F(" on the current I2C Device set to: ") + String(value));
+  } else {
+    textOut(F("Cannot set GPIO pin #") +  String(pinNumber)  + F(" on the current I2C Device because it is controlled by a device feature\n"));
+  } 
 }
 
 void cmdGetSlaveGPIO(String* param, int argCount, bool deferred){
- 
+  int pinNumber = param[0].toInt();
+  int value = getPinValueOnSlave(ci[SLAVE_I2C], (char)pinNumber);
+  textOut(String(value) + "\n");
 }
 
 void cmdGetGPIO(String* param, int argCount, bool deferred){
@@ -111,16 +209,28 @@ void cmdVersion(String* param, int argCount, bool deferred) {
   textOut(F("Version: ") + String(VERSION) + String("\n"));
 }
 
+void cmdPrint(String* param, int argCount, bool deferred) {
+  String message = param[0];
+  lcd.clear();
+  lcd.setCursor(0,0);
+  lcd.print(message);
+  textOut(F("Message '") + message +  "' sent\n");
+}
+
 void cmdRunSlaveSketch(String* param, int argCount, bool deferred) {
- 
+  runSlaveSketch();
+  textOut("Hopefully running a sketch\n");
 }
 
 void cmdRunSlaveBootloader(String* param, int argCount, bool deferred) {
- 
+  enterSlaveBootloader();
+  textOut("Slave is waiting for a sketch\n");
 }
 
 void cmdPetWatchdog(String* param, int argCount, bool deferred) {
- 
+  uint32_t unixTime = timeClient.getEpochTime();
+  petWatchDog((uint8_t)ci[SLAVE_PET_WATCHDOG_COMMAND], unixTime);
+  textOut("Watchdog petted\n");
 }
 
 
@@ -179,23 +289,33 @@ void cmdGetFramIndex(String* param, int argCount, bool deferred) {
 }
 
 void cmdRebootSlave(String* param, int argCount, bool deferred) {
- 
+  requestLong(ci[SLAVE_I2C], 128);
+  textOut("Slave rebooted\n");
 }
 
 void cmdSetDate(String* param, int argCount, bool deferred) { //params must be comma-delimited
- 
+  String dateArray[7];
+  splitString(param[0], ',', dateArray, 7);
+  setDateDs1307((byte) dateArray[0].toInt(), 
+               (byte) dateArray[1].toInt(),     
+               (byte) dateArray[2].toInt(),  
+               (byte) dateArray[3].toInt(),  
+               (byte) dateArray[4].toInt(),   
+               (byte) dateArray[5].toInt(),      
+               (byte) dateArray[6].toInt()); 
+  textOut(F("Date set\n"));
 }
 
 void cmdGetDate(String* param, int argCount, bool deferred) {
- 
+ printRTCDate();
 }
 
 void cmdGetWatchdogInfo(String* param, int argCount, bool deferred) {
- 
+ slaveWatchdogInfo();
 }
 
 void cmdGetWatchdogData(String* param, int argCount, bool deferred) {
- 
+ textOut(slaveWatchdogData() + "\n");
 }
 
 //only works for EPS8266:
@@ -233,7 +353,17 @@ void cmdDumpGpioState(String* param, int argCount, bool deferred) {
 }
 
 void cmdDumpPinState(String* param, int argCount, bool deferred) {
- 
+  textOut(F("Pins on device: "));
+  textOut(String(deviceName));
+  textOut("\n");
+  for(int i=0; i<pinTotal; i++) {
+    textOut(String(pinMap[pinList[i]]));
+    textOut(": ");
+    textOut(pinDescription(String(pinList[i])));
+    textOut(": ");
+    textOut(String(pinName[i]));
+    textOut("\n");
+  }
 }
 
 void cmdListFiles(String* param, int argCount, bool deferred) {

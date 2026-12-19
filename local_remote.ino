@@ -25,6 +25,8 @@ https://github.com/judasgutenberg/Esp8266_RemoteControl
 #include "commandhandlers.h"
 #include "commandregistry.h"
 #include "filefunctions.h"
+#include "rtcfunctions.h"
+#include "slaveupdate.h"
 
 
 #include "globals.h"
@@ -99,17 +101,20 @@ void loop(){
       //Serial.println("after set cursor");
       lcd.print("Getting device data");
     } else {
-      if(responseBuffer == "" && fastResponseBuffer == ""  && lastCommandLogId == 0) {
+      //Serial.println(lastCommandLogId);
+      if(lastCommandLogId == 0  && responseBuffer == "") {
         if( millis() - updateTimes[modeControlPoll] > ci[POLLING_GRANULARITY] * 1000) {
           controlPoll();
           updateTimes[modeControlPoll] = millis();
-        } else if(temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
+        }
+        if(temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
           if(temperatureValue == -100) {
             lcd.setCursor(0,2);
             lcd.print("Getting weather data");
           }
           getWeatherData();
-        } else if (batPercent == -1000 || millis() - updateTimes[modePower] >  ci[ENERGY_UPDATE_INTERVAL] * 1000) { //get values every energy_update_interval (maybe 69) seconds, alright!
+        }
+        if (batPercent == -1000 || millis() - updateTimes[modePower] >  ci[ENERGY_UPDATE_INTERVAL] * 1000) { //get values every energy_update_interval (maybe 69) seconds, alright!
           if(batPercent == -1000) {
             lcd.setCursor(0,3);
             lcd.print("Getting energy data");
@@ -117,7 +122,7 @@ void loop(){
           getEnergyInfo();
         } 
         if(updateTimes[modeDeviceSwitcher] == 0 || millis() - updateTimes[0] > ci[POLLING_GRANULARITY] * 1000) {
-          Serial.println("get form data");
+          //Serial.println("get form data");
           if(lastCommandLogId == 0) {
             getControlFormData();
           }
@@ -431,7 +436,19 @@ String  sendCommandOutput(String stringToSend, String modeType){
 }
 
 String endpointRequest(String returnedType, int requestMode, String host, String url) {
+  if (lastCommandLogId > 0 ) { 
+    if (requestMode > -1){
+      return "";
+    }
+  }
   WiFiClient clientGet;
+  /*
+  Serial.print(returnedType);
+  Serial.print(": ");
+  Serial.print(lastCommandLogId);
+  Serial.print(": ");
+  Serial.println(outputMode);
+  */
   int attempts = 0;
   String retLine = "";
   while(!clientGet.connect(host, 80) && attempts < ci[CONNECTION_RETRY_NUMBER]) {
@@ -445,7 +462,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
     clientGet.stop();
     return "";
   } else {
-      if(ci[DEBUG] > 3) {
+      if(ci[DEBUG] > 2) {
          textOut(url);
          textOut("\n");
       }
@@ -479,7 +496,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
       if(retLine.charAt(0) == '{') {
-        if(ci[DEBUG] > 4) {
+        if(ci[DEBUG] > 3) {
           textOut(returnedType + F(" JSON: "));
           textOut(retLine);
           textOut("\n");
@@ -704,7 +721,7 @@ void updateScreen(String json, char startLine, bool withInit) { //handles the di
         if(i >= startLine && totalShown < totalScreenLines) {
           lcd.setCursor(0, i - startLine);
           friendlyPinName = (String)jsonBuffer[nodeName][i]["name"];
-          Serial.println(friendlyPinName);
+          //Serial.println(friendlyPinName);
           value = (int)jsonBuffer[nodeName][i]["value"];
           id = (String)jsonBuffer[nodeName][i]["id"];
           if(value == 1) {
@@ -716,8 +733,8 @@ void updateScreen(String json, char startLine, bool withInit) { //handles the di
         }
       }
     }
-    Serial.print("\ntotal menu items:");
-    Serial.println((int)totalMenuItems);
+    //Serial.print("\ntotal menu items:");
+    //Serial.println((int)totalMenuItems);
     if(showTimingDebugInfo) {
       lcd.setCursor(17, 0);
       lcd.print((millis() - updateTimes[0])/1000);
@@ -731,9 +748,11 @@ void moveCursorUp(){
   if(currentMode != modeDeviceSwitcher) {
     return;
   }
-  Serial.print("up: ");
-  Serial.print((int)menuCursor);
-  Serial.println(" * " );
+  if(ci[DEBUG] > 12) {
+    textOut("up: ");
+    textOut((String)menuCursor);
+    textOut("\n");
+  }
 
   if(menuCursor > totalScreenLines - 1) {
     lcd.setCursor(0, totalScreenLines - 1);
@@ -767,8 +786,11 @@ void moveCursorDown(){
   if(currentMode != modeDeviceSwitcher) {
     return;
   }
-  Serial.println("down: ");
-  Serial.print((int)menuCursor);
+  if(ci[DEBUG] > 12) {
+    textOut("up: ");
+    textOut((String)menuCursor);
+    textOut("\n");
+  }
   lcd.setCursor(0, menuCursor);
   lcd.print(" ");
   menuCursor++;
@@ -797,18 +819,22 @@ void toggleDevice(){
   if(currentMode != modeDeviceSwitcher) {
     return;
   }
-  Serial.print("TOGGLE! screen: ");
+  if(ci[DEBUG] > 12) {
+    textOut("TOGGLE");
+    textOut((String)menuCursor);
+    textOut("\n");
+  }
   //updateScreen("", menuBegin, false);
   //lcd.setCursor(0,0);
   //lcd.print("Saving...");
   if(menuCursor > totalScreenLines - 1) {
     lcd.setCursor(0, totalScreenLines - 1);
-    Serial.print(totalScreenLines - 1);
+    //Serial.print(totalScreenLines - 1);
   } else {
     lcd.setCursor(0, menuCursor);
-     Serial.print(menuCursor);
+     //Serial.print(menuCursor);
   }
-  Serial.print(" for menu item: ");
+  //Serial.print(" for menu item: ");
   if(getPinValue(menuCursor) == 0) {
     lcd.print(">*");
     sendDataToController(menuCursor, 1);
@@ -816,7 +842,7 @@ void toggleDevice(){
     lcd.print("> ");
     sendDataToController(menuCursor, 0);
   }
-  Serial.println((int)menuCursor);
+  //Serial.println((int)menuCursor);
   
 }
 
@@ -826,8 +852,11 @@ void advanceMode() {
     modeCursor = 0;
   }
   currentMode = modes[modeCursor];
-  Serial.print("current mode: ");
-  Serial.println(currentMode);
+  if(ci[DEBUG] > 12) {
+    textOut("current mode: ");
+    textOut((String)currentMode);
+    textOut("\n");
+  }
   updateScreen("", menuBegin, false);
 }
  
@@ -1001,7 +1030,7 @@ void startWebSocket(int origin){
 ///////////////////////////////
 #define CFG_REQ_IR        0b00010000
 #define CFG_UNUSED_1      0b00100000
-#define CFG_UNUSED_2      0b01000000
+#define CFG_DISP_REQ      0b01000000
 #define CFG_REQ_DEFER     0b10000000
   
 void runCommand(const char * commandText, bool deferred){
@@ -1077,8 +1106,27 @@ void handleCommand(String input, bool deferred) {
     if (parseCommand(input, commands[i].name, results, resultCount, commands[i].maxArgs)) {
       uint8_t cfg = commands[i].configuration;
       // ?? Capability checks
- 
- 
+      if ((cfg & CFG_REQ_RTC) && !(ci[RTC_ADDRESS] > 0)) {
+        textOut(F("Error: RTC capability required\n"));
+        return;
+      }
+      if ((cfg & CFG_REQ_FRAM) && !(ci[FRAM_ADDRESS] > 0)) {
+        textOut(F("Error: FRAM capability required\n"));
+        return;
+      }
+      if ((cfg & CFG_REQ_SLAVE) && !(ci[SLAVE_I2C] > 0)) {
+        textOut(F("Error: Slave capability required\n"));
+        return;
+      }
+      if ((cfg & CFG_REQ_IR) && !(ci[IR_PIN] > -1)) {
+        textOut(F("Error: IR capability required\n"));
+        return;
+      }
+      if (cfg & CFG_DISP_REQ) {
+        //textOut(F("Error: Local display required\n"));
+        //return;
+      }
+      
       /*
       // ? Deferred requirement check (if you want it enforced)
       if ((cfg & CFG_REQ_DEFER) && !deferred) {
@@ -1224,3 +1272,63 @@ void serialSwap(int8_t value) {
     }
   }
 }
+
+
+//////////////////////////////
+//safe mode implementation:
+
+uint32_t rtcChecksum(const RTCBootInfo &d) {
+  return d.magic ^ d.lastMillis ^ d.rebootCount ^ d.lastCommandLogId ^ d.lastVersion ^ d.lastCommandId ^ d.lastCommandType  ^ d.useHardcodedConfig  ^ d.flagValue;
+}
+
+bool rtcRead(RTCBootInfo &out) {
+  ESP.rtcUserMemoryRead(0, (uint32_t*)&out, sizeof(out));
+  if (out.magic != RTC_MAGIC) {
+    return false;
+  }
+  uint32_t check = rtcChecksum(out);
+  return (check == out.checksum);
+}
+
+void rtcWrite(RTCBootInfo &d) {
+  d.magic = RTC_MAGIC;
+  d.checksum = 0;             // Reset to 0 so it doesn't affect the XOR
+  d.checksum = rtcChecksum(d); // Now calculate
+  bool ok = ESP.rtcUserMemoryWrite(0, (uint32_t*)&d, sizeof(d));
+  //Serial.printf("RTC write: %s\n", ok ? "OK" : "FAIL");
+}
+
+void rtcInitOnBoot() {
+  if (!rtcRead(rtc)) {
+    if(ci[DEBUG] > 0) {
+      //Serial.println(F("Had to re-init RTC data"));
+    }   
+    // Fresh start (power loss or garbage)
+    rtc.magic = RTC_MAGIC;
+    rtc.lastMillis = 0;
+    rtc.rebootCount = 0;
+    rtc.lastCommandLogId = 0;
+    rtc.lastVersion = 0;
+    rtc.lastCommandId = 0;
+    rtc.lastCommandType = 0;
+    rtc.flagValue = 16000;
+    rtcWrite(rtc);
+  }
+  // Each boot increments this
+  rtc.rebootCount++;
+  // Start fresh heartbeat
+  //rtc.lastMillis = 0;
+}
+
+void rtcMarkStable() {
+  rtc.rebootCount = 0;
+  rtcWrite(rtc);
+}
+
+void rtcUpdateHeartbeat() {
+  rtc.flagValue = 17000;
+  rtc.lastMillis = millis();
+  //Serial.println("heartbeat city");
+  rtcWrite(rtc);
+}
+////////////////////////

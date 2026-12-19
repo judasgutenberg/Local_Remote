@@ -37,7 +37,7 @@ CommandDef commands[] = {
   {"dump fram",             cmdDumpFram, 0,         true,         0b00000100},
   {"dump fram hex",         cmdDumpFramHex, 1,      false,        0b00000100}, 
   {"dump fram hex#",        cmdDumpFramHexAt, 1,    false,        0b00000100}, 
-  {"swap fram",             cmdSwapFram, 0,         true,         0b00000100},
+  //{"swap fram",             cmdSwapFram, 0,         true,         0b00000100},
   {"dump fram record",      cmdDumpFramRecord, 1,   false,        0b00000100},
   {"get fram index",        cmdGetFramIndex, 0,     true,         0b00000100},
   {"set date",              cmdSetDate, 1,          false,        0b00001000},
@@ -84,6 +84,12 @@ CommandDef commands[] = {
   {"get serial logging",    cmdGetSerialLogging, 0, false,        0b00000000},
   {"dump serial parser blocks", cmdDumpParserConfig, 0, false,    0b00000000},
   {"init serial parser",    cmdInitSerialParser, 0, false,        0b00000000},
+
+  {"version",               cmdVersion, 0,          true,         0b00000000},
+
+
+  {"print",                 cmdPrint, 1,            false,        0b01000000},
+  
   
   {"reset serial",          cmdResetSerial, 0,      false,        0b00000000},
   {"dump config",           cmdDumpConfig, 2,       false,        0b00000010},

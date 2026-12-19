@@ -1,7 +1,7 @@
 #ifndef GLOBALS_H
 #define GLOBALS_H
 
-#define VERSION 2294
+#define VERSION 1004
 #define RTC_MAGIC 0xDEADCA75
 
 #include <Arduino.h>  
@@ -16,9 +16,10 @@
 #include <LiquidCrystal_I2C.h>
 #include <ESP_EEPROM.h>
 #include "config.h"
+#include <map>
  
 
-const byte modeCount = 3;
+const byte modeCount = 4;
 const byte buttonNumber = 4; 
 
 struct nonVolatileStruct {
@@ -61,6 +62,9 @@ extern const byte modeCount;
 extern byte modeDeviceSwitcher;
 extern byte modeWeather;
 extern byte modePower;
+extern byte modeControlPoll;
+
+
 extern byte modes[modeCount];
 extern long updateTimes[modeCount];
 extern long connectTimes[modeCount];
@@ -106,6 +110,42 @@ extern NTPClient timeClient;
 
 extern LiquidCrystal_I2C lcd; 
 
+extern int consecutiveCommandOuts;
+extern int8_t serialSwapped;
 
+extern  std::map<String, int> pinMap;
+extern std::map<String, int> sensorObjectCursor;
+extern String pinList[12];
+extern String pinName[12];
 
+extern uint32_t millisAtPossibleReboot;
+extern String architecture;
+
+extern WiFiClient clientGet;
+extern String possibleEndingMessage;
+ 
+extern uint32_t fileUploadPosition;
+extern String additionalUrlParams;
+
+extern bool slaveUnpetted;
+extern uint8_t lastSlavePowerMode;
+extern uint32_t lastSlaveMillis;
+extern bool resendSlavePinInfo;
+extern unsigned long lastPet;
+
+struct RTCBootInfo {
+  uint32_t magic;
+  uint32_t lastMillis;
+  uint32_t rebootCount;
+  uint32_t lastCommandLogId;
+  uint32_t lastVersion;
+  int32_t lastCommandId;
+  int32_t lastCommandType;
+  uint32_t checksum;
+  uint32_t useHardcodedConfig;
+  uint32_t flagValue;
+};
+
+extern RTCBootInfo rtc;
+extern int pinTotal;
 #endif

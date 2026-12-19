@@ -28,3 +28,7 @@ void saveCommandState(uint32_t lastCommandLogId, uint16_t version, int32_t comma
 bool commandRequiresDeferment(String input) ;
 bool parseCommand(const String& input, const String& command, String* results, int& resultCount, int maxResults);
 int32_t loadCommandStateVersion(int dataToReturn) ;
+
+
+void rtcMarkStable();
+void rtcWrite(RTCBootInfo &d);

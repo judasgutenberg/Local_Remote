@@ -38,9 +38,10 @@ byte modeCursor = 0;
 byte modeDeviceSwitcher = 0;
 byte modeWeather = 1;
 byte modePower = 2;
-extern byte modes[modeCount] = {modeDeviceSwitcher, modeWeather, modePower};
-extern long updateTimes[modeCount] = {0,0,0};
-extern long connectTimes[modeCount] = {0,0,0};
+byte modeControlPoll = 3;
+extern byte modes[modeCount] = {modeDeviceSwitcher, modeWeather, modePower, modeControlPoll};
+extern long updateTimes[modeCount] = {0,0,0,0};
+extern long connectTimes[modeCount] = {0,0,0,0};
 long lastScreenInit = 0;
 signed char totalMenuItems = 1;
 char totalScreenLines = 4;
@@ -82,4 +83,25 @@ WiFiUDP ntpUDP; //i guess i need this for time lookup
 NTPClient timeClient(ntpUDP, "pool.ntp.org");
 
  LiquidCrystal_I2C lcd(0x27,20,totalScreenLines); 
- 
+
+int consecutiveCommandOuts = 0;
+int8_t serialSwapped = 0;
+std::map<String, int> pinMap;
+std::map<String, int> sensorObjectCursor;
+String pinList[12]; //just a list of pins
+String pinName[12]; //for friendly names
+
+uint32_t millisAtPossibleReboot = 0;
+String architecture = "";
+WiFiClient clientGet;
+
+String possibleEndingMessage;
+String additionalUrlParams;
+
+bool slaveUnpetted = true;
+uint8_t lastSlavePowerMode = 0;
+uint32_t lastSlaveMillis = 0;
+bool resendSlavePinInfo = false;
+unsigned long lastPet = 0;
+RTCBootInfo rtc;
+int pinTotal = 12;

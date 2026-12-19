@@ -49,13 +49,39 @@
 #define PRESSURE_DELTA_REPONSIVENESS  35
 #define HUMIDITY_DELTA_REPONSIVENESS  36
 
-#define DEBUG 37
 
+#define SENSOR_DATA_PIN 36
+#define SENSOR_POWER_PIN 37
+#define SENSOR_SUB_TYPE 38
+#define IR_PIN 39
+#define INA219_ADDRESS 40
+#define FRAM_ADDRESS 41
+#define RTC_ADDRESS 42
+#define SLAVE_I2C 43
+#define SLAVE_PET_WATCHDOG_COMMAND 44
+
+#define DEBUG 45
+
+#define POLLING_SKIP_LEVEL 46
+#define LOCAL_WEB_SERVICE_RESPONSIVENESS 47
+#define BAUD_RATE_LEVEL 48
+#define CONFIG_PERSIST_METHOD 49
+#define SEND_TELEMETRY_TYPE_IN_RESERVED 50
+#define ANOMALY_LOG_LEVEL 51
+
+
+
+#define SLAVE_POWER_MODE 4
+#define SLAVE_PARSE_MODE 5
+#define SLAVE_BAUD_RATE_LEVEL 6
+#define SLAVE_I2C_ADDRESS 7
+#define SLAVE_REBOOT_PIN 8
+#define SLAVE_SERIAL_MODE 9
 
 // ==========================================================
 
 #define CONFIG_STRING_COUNT 16
-#define CONFIG_TOTAL_COUNT 38
+#define CONFIG_TOTAL_COUNT 52
 
 extern char* cs[CONFIG_STRING_COUNT]; // string configuration values
 extern int ci[CONFIG_TOTAL_COUNT];    // integer configuration values
