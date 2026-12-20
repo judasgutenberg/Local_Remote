@@ -86,7 +86,7 @@ void loop(){
     if(millis() - connectTimes[modeDeviceSwitcher] > ci[REBOOT_POLLING_TIMEOUT] * 1000 && millis() > ci[ALLOWANCE_FOR_BOOT] * 1000) {
       Serial.print("Too long to poll! Seconds:");
       Serial.println((millis() - connectTimes[modeDeviceSwitcher]) / 1000);
-      //rebootEsp();
+      rebootEsp();
     }
     if(millis() - timeOutForServerDataUpdates > 60 * 1000 && millis() - lastScreenInit  > ci[UI_HIATUS] * 1000 ) {  //every ci[UI_HIATUS] seconds of idle, reset screen
       lcd.init();
@@ -692,6 +692,8 @@ void updateScreen(String json, char startLine, bool withInit) { //handles the di
     }
   } else {
     if(specialUrl != "") {
+      allowInterrupts = true;
+      enableInterrupts();
       return;
     }
     allowInterrupts = true;
