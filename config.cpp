@@ -39,7 +39,8 @@ void initMasterDefaults() {
   ci[WEATHER_DEVICE] = 3;
   ci[CONTROL_DEVICE] = 17;
   
-  ci[UI_HIATUS] = 35;
+  
+  ci[UI_HIATUS] = 15;
   ci[WEATHER_UPDATE_INTERVAL] = 67;
   ci[ENERGY_UPDATE_INTERVAL] = 116;
   
@@ -47,7 +48,22 @@ void initMasterDefaults() {
   ci[PRESSURE_DELTA_REPONSIVENESS] = 5;   //these are in decipascals or whatevs
   ci[HUMIDITY_DELTA_REPONSIVENESS] = 3;   //these are in decipercents
  
-  ci[DEBUG] = 1;
+  ci[SENSOR_DATA_PIN] = -1;
+  ci[SENSOR_POWER_PIN] = 12;
+  ci[SENSOR_SUB_TYPE] = 21;
+  ci[IR_PIN] = 14;
+  ci[INA219_ADDRESS] = 0x40;
+  ci[FRAM_ADDRESS] = 0x50;
+  ci[RTC_ADDRESS] = 0x68;
+  ci[SLAVE_I2C] = 20;
+  ci[SLAVE_PET_WATCHDOG_COMMAND] = 203;
+  ci[DEBUG] = 12;
+  ci[POLLING_SKIP_LEVEL] = 50;
+  ci[LOCAL_WEB_SERVICE_RESPONSIVENESS] = 1;
+  ci[BAUD_RATE_LEVEL] = 9;
+  ci[CONFIG_PERSIST_METHOD] = 0;
+  ci[SEND_TELEMETRY_TYPE_IN_RESERVED] = 1;
+  ci[ANOMALY_LOG_LEVEL] = 1;
 }
 
  
