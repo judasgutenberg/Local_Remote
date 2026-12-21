@@ -64,7 +64,7 @@ void initMasterDefaults() {
   ci[CONFIG_PERSIST_METHOD] = 0;
   ci[SEND_TELEMETRY_TYPE_IN_RESERVED] = 1;
   ci[ANOMALY_LOG_LEVEL] = 1;
-  ci[DISPLAY_ADDRESS] = 0;
+  ci[DISPLAY_ADDRESS] = 0x27;
 }
 
  
