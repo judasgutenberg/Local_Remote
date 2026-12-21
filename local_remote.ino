@@ -46,7 +46,7 @@ void setup(){
   // GMT 0 = 0
   timeClient.setTimeOffset(0);
   backlightOn();
-  lcd.init();
+  lcd.init(ci[DISPLAY_ADDRESS]);
   lcd.setCursor(0,0);
   lcd.print("Starting...");
   wiFiConnect();
@@ -1124,9 +1124,9 @@ void handleCommand(String input, bool deferred) {
         textOut(F("Error: IR capability required\n"));
         return;
       }
-      if (cfg & CFG_DISP_REQ) {
-        //textOut(F("Error: Local display required\n"));
-        //return;
+      if (cfg & CFG_DISP_REQ && !(ci[DISPLAY_ADDRESS] > -1)) {
+        textOut(F("Error: Local display required\n"));
+        return;
       }
       
       /*
