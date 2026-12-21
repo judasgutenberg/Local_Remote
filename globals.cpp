@@ -82,7 +82,7 @@ WebSocketsClient webSocket;
 WiFiUDP ntpUDP; //i guess i need this for time lookup
 NTPClient timeClient(ntpUDP, "pool.ntp.org");
 
- LiquidCrystal_I2C lcd(0x27,20,totalScreenLines); 
+ LiquidCrystal_I2C lcd(0x27, 20, totalScreenLines); 
 
 int consecutiveCommandOuts = 0;
 int8_t serialSwapped = 0;

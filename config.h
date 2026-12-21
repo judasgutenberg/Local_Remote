@@ -68,7 +68,7 @@
 #define CONFIG_PERSIST_METHOD 49
 #define SEND_TELEMETRY_TYPE_IN_RESERVED 50
 #define ANOMALY_LOG_LEVEL 51
-
+#define DISPLAY_ADDRESS 52
 
 
 #define SLAVE_POWER_MODE 4
@@ -81,7 +81,7 @@
 // ==========================================================
 
 #define CONFIG_STRING_COUNT 16
-#define CONFIG_TOTAL_COUNT 52
+#define CONFIG_TOTAL_COUNT 53
 
 extern char* cs[CONFIG_STRING_COUNT]; // string configuration values
 extern int ci[CONFIG_TOTAL_COUNT];    // integer configuration values

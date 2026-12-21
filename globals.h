@@ -1,7 +1,7 @@
 #ifndef GLOBALS_H
 #define GLOBALS_H
 
-#define VERSION 1004
+#define VERSION 1005
 #define RTC_MAGIC 0xDEADCA75
 
 #include <Arduino.h>  
