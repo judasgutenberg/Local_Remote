@@ -59,11 +59,13 @@ int pvPower;
 int batPower;
 int batPercent = -1000;
 int loadPower;
-
+int loopCount = 0;
 int currentWifiIndex = 0;
 bool offlineMode = false;
 bool haveReconnected = true;
 String ipAddress;
+String ipAddressAffectingChange;
+bool localSource;
 uint8_t outputMode = 0;
 String responseBuffer = "";
 String fastResponseBuffer = "";
@@ -105,3 +107,24 @@ bool resendSlavePinInfo = false;
 unsigned long lastPet = 0;
 RTCBootInfo rtc;
 int pinTotal = 12;
+
+unsigned long lastDataLogTime = 0;
+unsigned long localChangeTime = 0;
+unsigned long lastPoll = 0;
+
+ESP8266WebServer server(80); //Server on port 80
+
+Adafruit_ADT7410 adt7410[2];
+DHT* dht[2];
+Adafruit_AHTX0 AHT[2];
+SFE_BMP180 BMP180[2];
+Adafruit_BME680 BME680[2];
+Adafruit_BMP085 BMP085d[2];
+Generic_LM75 LM75[2];
+Adafruit_BMP280 BMP280[2];
+#include <IRremoteESP8266.h>
+IRsend irsend(ci[IR_PIN]); 
+Adafruit_INA219* ina219;
+Adafruit_VL53L0X lox[2];
+Adafruit_FRAM_I2C fram;
+Adafruit_TMAG5273 tmag[1];

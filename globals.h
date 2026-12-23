@@ -1,8 +1,27 @@
 #ifndef GLOBALS_H
 #define GLOBALS_H
 
-#define VERSION 1005
+#define VERSION 1006
 #define RTC_MAGIC 0xDEADCA75
+
+
+#include <Adafruit_ADT7410.h>
+#include <DHT.h>
+#include <Adafruit_AHTX0.h>
+#include <SFE_BMP180.h>
+#include <Adafruit_BMP085.h>
+#include <Temperature_LM75_Derived.h>
+#include <Adafruit_BMP280.h>
+#include <Adafruit_BME680.h>
+#include <IRremoteESP8266.h>
+#include <IRsend.h>
+#include <Adafruit_INA219.h>
+#include <Adafruit_VL53L0X.h>
+#include <Adafruit_FRAM_I2C.h>
+#include <map>
+#include <WebSocketsClient.h>
+#include <Adafruit_TMAG5273.h>
+
 
 #include <Arduino.h>  
 #include <ArduinoJson.h>
@@ -85,11 +104,13 @@ extern int pvPower;
 extern int batPower;
 extern int batPercent;
 extern int loadPower;
-
+extern int loopCount;
 extern int currentWifiIndex;
 extern bool offlineMode;
 extern bool haveReconnected;
 extern String ipAddress;
+extern String ipAddressAffectingChange;
+extern bool localSource;
 extern uint8_t outputMode;
 extern String responseBuffer;
 extern String fastResponseBuffer;
@@ -148,4 +169,24 @@ struct RTCBootInfo {
 
 extern RTCBootInfo rtc;
 extern int pinTotal;
+
+extern unsigned long lastDataLogTime;
+extern unsigned long localChangeTime;
+extern unsigned long lastPoll;
+
+extern ESP8266WebServer server;  
+
+extern Adafruit_ADT7410 adt7410[2];
+extern DHT* dht[2];
+extern Adafruit_AHTX0 AHT[2];
+extern SFE_BMP180 BMP180[2];
+extern Adafruit_BME680 BME680[2];
+extern Adafruit_BMP085 BMP085d[2];
+extern Generic_LM75 LM75[2];
+extern Adafruit_BMP280 BMP280[2];
+extern IRsend irsend; // note: IRsend requires a pin in constructor, can handle in cpp
+extern Adafruit_INA219* ina219;
+extern Adafruit_VL53L0X lox[2];
+extern Adafruit_FRAM_I2C fram;
+extern Adafruit_TMAG5273 tmag[1];
 #endif

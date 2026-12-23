@@ -9,9 +9,27 @@ https://github.com/judasgutenberg/Esp8266_RemoteControl
 #include <ESP8266WiFi.h>
 #include <WiFiClient.h>
 #include <ESP8266WebServer.h>
+#include <uri/UriBraces.h>
 #include <WebSocketsClient.h>
 #include <WiFiUdp.h>
 #include <NTPClient.h>
+
+#include <Adafruit_ADT7410.h>
+#include <DHT.h>
+#include <Adafruit_AHTX0.h>
+#include <SFE_BMP180.h>
+#include <Adafruit_BMP085.h>
+#include <Temperature_LM75_Derived.h>
+#include <Adafruit_BMP280.h>
+#include <Adafruit_BME680.h>
+#include <IRremoteESP8266.h>
+#include <IRsend.h>
+#include <Adafruit_INA219.h>
+#include <Adafruit_VL53L0X.h>
+#include <Adafruit_FRAM_I2C.h>
+#include <map>
+#include <WebSocketsClient.h>
+#include <Adafruit_TMAG5273.h>
 
 
 #include <LiquidCrystal_I2C.h>
@@ -28,6 +46,7 @@ https://github.com/judasgutenberg/Esp8266_RemoteControl
 #include "rtcfunctions.h"
 #include "slaveupdate.h"
 
+#include "index.h" //Our HTML webpage contents with javascriptrons
 
 #include "globals.h"
 #include "utilities.h"
@@ -36,8 +55,11 @@ int microDelay = 20;
 
 void setup(){
   initMasterDefaults();
-  Serial.begin(115200);
-  Serial.println("\nStarting up Local Remote");
+  lcd.begin(ci[DISPLAY_ADDRESS], 20, totalScreenLines);
+  if(ci[DEBUG] > 0) {
+    Serial.begin(115200);
+    Serial.println(F("\nStarting up Local Remote"));
+  }
   timeClient.begin();
   // Set offset time in seconds to adjust for your timezone, for example:
   // GMT +1 = 3600
@@ -46,24 +68,454 @@ void setup(){
   // GMT 0 = 0
   timeClient.setTimeOffset(0);
   backlightOn();
-  lcd.init(ci[DISPLAY_ADDRESS]);
+  lcd.init();
   lcd.setCursor(0,0);
-  lcd.print("Starting...");
+  lcd.print(F("Starting..."));
   wiFiConnect();
   enableInterrupts();
   EEPROM.begin(sizeof(nonVolatileStruct));
   if(EEPROM.percentUsed()>=0) {
     EEPROM.get(0, eepromData);
-    Serial.println("EEPROM has data from a previous run.");
-    Serial.print(EEPROM.percentUsed());
-    Serial.println("% of ESP flash space currently used");
+    if(ci[DEBUG] > 0) {
+      textOut(F("EEPROM has data from a previous run. "));
+      textOut((String)EEPROM.percentUsed());
+      textOut(F("% of ESP flash space currently used\n"));
+    }
     controlIpAddress = (String)eepromData.controlIpAddress;
     weatherIpAddress = (String)eepromData.weatherIpAddress;
   } else {
-    Serial.println("EEPROM size changed - EEPROM data zeroed - commit() to make permanent");   
-    EEPROM.commit(); 
+    if(ci[DEBUG] > 0) {
+      textOut("EEPROM size changed - EEPROM data zeroed\n");   
+      EEPROM.commit(); 
+    }
+  }
+
+  server.on("/", handleRoot);      //Displays a form where devices can be turned on and off and the outputs of sensors
+  server.on("/readLocalData", localShowData);
+  server.on("/weatherdata", handleWeatherData);
+  server.on("/writeLocalData", localSetData);
+  server.on("/diagnostics", webDiagnostics);
+  server.on("/reboot", rebootEsp); //handy reboot 
+  server.on(UriBraces("/get/{}"), handleGetConfig);
+  server.on(UriBraces("/set/{}/{}"), handleSetConfig);
+  server.onNotFound(handleFileRequest);
+  server.begin(); 
+  if(ci[SENSOR_ID] > 0) {
+    startWeatherSensors(ci[SENSOR_ID], ci[SENSOR_SUB_TYPE], ci[SENSOR_I2C], ci[SENSOR_DATA_PIN], ci[SENSOR_POWER_PIN]);
   }
 }
+
+void handleRoot(){
+ String s = MAIN_page; //Read HTML contents
+ server.send(200, "text/html", s); //Send web page
+}
+
+void handleWeatherData() {
+  String transmissionString = weatherDataString(ci[SENSOR_ID], ci[SENSOR_SUB_TYPE], ci[SENSOR_DATA_PIN], ci[SENSOR_POWER_PIN], ci[SENSOR_I2C], NULL, 0, deviceName, nullptr, 0);
+  server.send(200, "text/plain", transmissionString); //Send values only to client ajax request
+}
+
+void webDiagnostics() {
+    String response = "";
+    response += "Free heap: ";
+    response += ESP.getFreeHeap();
+    response += "\nLargest block: ";
+    response += ESP.getMaxFreeBlockSize();
+    response += "\nHeap fragmentation: ";
+    response += ESP.getHeapFragmentation();
+    response += "\nWiFi status: ";
+    response += WiFi.status();
+    server.send(200, "text/plain", response);
+}
+
+//this is the easiest way I could find to read querystring parameters on an ESP8266. ChatGPT was suprisingly unhelpful
+void localSetData() {
+  localChangeTime = millis();
+  String id = "";
+  int onValue = 0;
+  for (int i = 0; i < server.args(); i++) {
+    if(server.argName(i) == "id") {
+      id = server.arg(i);
+      textOut(id);
+      textOut( " : ");
+    } else if (server.argName(i) == "on") {
+      onValue = (int)(server.arg(i) == "1");  
+    } else if (server.argName(i) == "ipaddress") {
+      ipAddressAffectingChange = (String)server.arg(i);  
+    }
+    textOut(String(onValue));
+    textOut("\n");
+  } 
+  for (int i = 0; i < pinMap.size(); i++) {
+    String key = pinList[i];
+    textOut(key);
+    textOut(" ?= ");
+    textOut(String(id) + "\n");
+    if(key == id) {
+      pinMap.erase(key);
+      pinMap[key] = onValue;
+      if(ci[DEBUG] > 1) {
+        textOut(F("LOCAL SOURCE TRUE :"));
+        textOut(String(onValue));
+      }
+      localSource = true; //sets the NodeMCU into a mode it cannot get out of until the server sends back confirmation it got the data
+    }
+  }
+  server.send(200, "text/plain", "Data received");
+}
+
+
+void localShowData() {
+  if(millis() - localChangeTime < 1000) {
+    return;
+  }
+  String out = "{\"device\":\"" + deviceName + "\", \"pins\": [";
+  for (int i = 0; i < pinMap.size(); i++) {
+    out = out + "{\"id\": \"" + pinList[i] +  "\",\"name\": \"" + pinName[i] +  "\", \"value\": \"" + (String)pinMap[pinList[i]] + "\"}";
+    if(i < pinMap.size()-1) {
+      out = out + ", ";
+    }
+  }
+  out += "]}";
+  server.send(200, "text/plain", out); 
+}
+
+void handleGetConfig() {
+    String val = server.pathArg(0); // Gets value after slash
+    int num = val.toInt();  
+    String value = "";
+    if(num >= CONFIG_STRING_COUNT) {
+      value = String(ci[num]);
+    } else {
+      value = String(cs[num]);
+    }
+    server.send(200, "text/plain", "Value: " + value);
+ }
+
+void handleSetConfig() {
+  String loc = server.pathArg(0); // Gets value after slash
+  int location = loc.toInt();  
+  String val = server.pathArg(1); // Gets value after slash
+  if(location >= CONFIG_STRING_COUNT) {
+    ci[location] = val.toInt();  
+  } else {
+    char buffer[50];    
+    val.toCharArray(buffer, sizeof(buffer));
+    cs[location] = strdup(buffer); 
+  }
+  server.send(200, "text/plain", "Config " + loc + " set to " + String(val));
+}
+
+void startWeatherSensors(int sensorIdLocal, int sensorSubTypeLocal, int i2c, int pinNumber, int powerPin) {
+  //i've made all these inputs generic across different sensors, though for now some apply and others do not on some sensors
+  //for example, you can set the i2c address of a BME680 or a BMP280 but not a BMP180.  you can specify any GPIO as a data pin for a DHT
+  int objectCursor = 0;
+ 
+  auto it = sensorObjectCursor.find(String(sensorIdLocal));
+  if (it != sensorObjectCursor.end()) {
+      objectCursor = it->second;
+  }
+  int attemptCount = 0;
+  if(sensorIdLocal == 5273) {
+    if (!tmag[objectCursor].begin()) {
+      textOut(F("Failed to find TMAG5273 sensor!"));
+      while (attemptCount < 20) {
+        delay(10 * attemptCount/5);
+      }
+    }
+  }
+  if(sensorIdLocal == 1) { //simple analog input
+    //all we need to do is turn on power to whatever the analog device is
+    if(powerPin > -1) {
+      pinMode(powerPin, OUTPUT);
+      digitalWrite(powerPin, LOW);
+    }
+  /*
+  //if i implemented an IR transmitter as a weather device:
+  } else if(sensorIdLocal == 2) { //IR sender LED, not weather equipment, but a device certainly
+    //we don't need the objectCursor system because there will only ever be one ir sender diode
+    if(pinNumber > -1) { 
+      irsend.begin();
+    }
+  */
+  } else if(sensorIdLocal == 53) {
+    if(!lox[objectCursor].begin(i2c)) {
+      if(ci[DEBUG] > 1) {
+        textOut(F("Failed to boot VL53L0X\n"));
+      }
+    } else {
+      if(ci[DEBUG] > 1) {
+        textOut(F("VL53L0X at "));
+        textOut(String(i2c));
+        textOut("\n");
+      }
+    }
+  } else if(sensorIdLocal == 680) {
+    if (ci[DEBUG] > 1) {
+      textOut(F("Initializing BME680 sensor...\n"));
+    }
+    
+    if (!BME680[objectCursor].begin(i2c)) {
+      if (ci[DEBUG] > 1) {
+        textOut(F(" - Unable to find BME680.\n"));
+      }
+    } else {
+      //consult this page: https://github.com/pchwalek/STM32_BME680/blob/master/bme68x_defs.h
+      //to get the actual integers you might want to use for the ci[SENSOR_PARAM_X] values
+      if (ci[DEBUG] > 1) {
+        textOut(F("- Setting oversampling for all sensors: "));
+        //textOut(String(ci[SENSOR_PARAM_1]) + ", " + String(ci[SENSOR_PARAM_2]) + ", " + String(ci[SENSOR_PARAM_3]) + ", " + String(ci[SENSOR_PARAM_4]) + ", " + String(ci[SENSOR_PARAM_5]) + ", " + String(ci[SENSOR_PARAM_6]));
+        textOut("\n");
+      }
+      //in a conventional ESP8266 Remote Controller, these values below are also in the config.
+      BME680[objectCursor].setTemperatureOversampling(5);
+      BME680[objectCursor].setHumidityOversampling(5);
+      BME680[objectCursor].setPressureOversampling(5);
+      if (ci[DEBUG] > 1) {
+        textOut(F("- Setting IIR filter to ") + String(5) + F(" samples\n"));
+      }
+      BME680[objectCursor].setIIRFilterSize(5);
+      if (ci[DEBUG] > 1) {
+        //textOut(F("- Setting gas measurement to ") + String(5) + F("°C at ") + String(ci[SENSOR_PARAM_6]) + F(" milliseconds\n"));
+      }
+      BME680[objectCursor].setGasHeater(5, 5);
+    }
+  } else if (sensorIdLocal == 2301) {
+    if(ci[DEBUG] > 1) {
+      textOut(F("Initializing DHT AM2301 sensor at pin: "));
+      textOut(String(pinNumber));
+      textOut("\n");
+    }
+      
+    if(powerPin > -1) {
+      pinMode(powerPin, OUTPUT);
+      digitalWrite(powerPin, LOW);
+    }
+    dht[objectCursor] = new DHT(pinNumber, sensorSubTypeLocal);
+    dht[objectCursor]->begin();
+  } else if (sensorIdLocal == 2320) { //AHT20
+    if (AHT[objectCursor].begin()) {
+      if(ci[DEBUG] > 1) {
+        textOut(F("Found AHT20\n"));
+      }
+    } else {
+      if(ci[DEBUG] > 1) {
+        textOut(F("Didn't find AHT20\n"));
+      }
+    }  
+  } else if (sensorIdLocal == 7410) { //adt7410
+    adt7410[objectCursor].begin(i2c);
+    adt7410[objectCursor].setResolution(ADT7410_16BIT);
+  } else if (sensorIdLocal == 180) { //BMP180
+    BMP180[objectCursor].begin();
+  } else if (sensorIdLocal == 85) { //BMP085
+    if(ci[DEBUG] > 1) {
+      textOut(F("Initializing BMP085...\n"));
+    }
+    BMP085d[objectCursor].begin();
+  } else if (sensorIdLocal == 280) {
+    if(ci[DEBUG] > 1) {
+      textOut(F("Initializing BMP280 at i2c: "));
+      textOut(String(i2c));
+      textOut(F(" objectcursor:"));
+      textOut(String(objectCursor));
+      textOut("\n");
+    }
+    if(!BMP280[objectCursor].begin(i2c)){
+      if(ci[DEBUG] > 1) {
+        textOut(F("Couldn't find BMX280!\n"));
+      }
+    }
+  }
+  sensorObjectCursor[String(sensorIdLocal)] = objectCursor + 1;//we keep track of how many of a particular ci[SENSOR_ID] we use
+}
+
+String weatherDataString(int sensorId, int sensorSubtype, int dataPin, int powerPin, int i2c, int deviceFeatureId, char objectCursor, String sensorName,  int* ordinalOfOverwrite, int consolidateAllSensorsToOneRecord) {
+  if(ci[POLLING_SKIP_LEVEL] < 10) {
+    return "";
+  }
+  // --- locals ---
+  double humidityFromSensor = NAN;
+  double temperatureFromSensor = NAN;
+  double pressureFromSensor = NAN;
+  double gasFromSensor = NAN;
+  double xFromSensor = NAN;
+  double yFromSensor = NAN;
+  double zFromSensor = NAN;
+  double angleFromSensor = NAN;
+  double magnitudeFromSensor = NAN;
+  String sensorValueStr[4];
+  for(int i=0; i<4; i++) {
+    sensorValueStr[i] = "NAN";
+  }
+  if (deviceFeatureId == 0) {
+    objectCursor = 0;
+  }
+  // sensor-reading branches (unchanged)
+  if (sensorId == 1) {
+    if (powerPin > -1) {
+      digitalWrite(powerPin, HIGH);
+    }
+    delay(10);
+    if (i2c) {
+      sensorValueStr[0] = String(getPinValueOnSlave((char)i2c, (char)dataPin));
+    } else {
+      sensorValueStr[0] = String(analogRead(dataPin));
+    }
+    //Serial.println("+++++++++++++++++++++");
+    //Serial.println(sensorValueStr);
+    
+    if (powerPin > -1) {
+      digitalWrite(powerPin, LOW);
+    }
+  } else if(sensorId == 5273) {
+    xFromSensor = tmag[objectCursor].readMagneticX();
+    yFromSensor = tmag[objectCursor].readMagneticY();
+    zFromSensor = tmag[objectCursor].readMagneticZ();
+    tmag[objectCursor].setAngleCalculation(TMAG5273_ANGLE_XY);
+    temperatureFromSensor = (double)tmag[objectCursor].getTemperature();
+    angleFromSensor = (double)tmag[objectCursor].readAngle();
+    magnitudeFromSensor = (double)tmag[objectCursor].readMagnitudeMT();
+    //Serial.print(angleFromSensor);
+    //Serial.print("; ");
+    //Serial.println(magnitudeFromSensor);
+    //temperature already handled
+    sensorValueStr[1] = String(angleFromSensor);
+    sensorValueStr[2] = String(magnitudeFromSensor);
+  } else if (sensorId == 53) {
+    VL53L0X_RangingMeasurementData_t measure;
+    lox[objectCursor].rangingTest(&measure, false);
+    if (measure.RangeStatus != 4) {
+      sensorValueStr[0] = String(measure.RangeMilliMeter);
+    } else {
+      sensorValueStr[0] = "-1";
+    }
+  } else if (sensorId == 680) {
+    int32_t humidityRaw = 0, temperatureRaw = 0, pressureRaw = 0, gasRaw = 0;
+    if (!BME680[objectCursor].performReading()) {
+      if(ci[DEBUG] > 1) {
+        textOut("BME680 read failed\n");
+      }
+    }
+ 
+    humidityFromSensor = (double)BME680[objectCursor].humidity;
+    temperatureFromSensor = (double)BME680[objectCursor].temperature;
+    pressureFromSensor = (double)BME680[objectCursor].pressure/100;
+    gasFromSensor = (double)BME680[objectCursor].gas_resistance;
+  } else if (sensorId == 2301) {
+    if (powerPin > -1) {
+      digitalWrite(powerPin, HIGH);
+    }
+    delay(10);
+    humidityFromSensor = (double)dht[objectCursor]->readHumidity();
+    temperatureFromSensor = (double)dht[objectCursor]->readTemperature();
+    if (powerPin > -1) digitalWrite(powerPin, LOW);
+  } else if (sensorId == 280) {
+    temperatureFromSensor = BMP280[objectCursor].readTemperature();
+    pressureFromSensor = BMP280[objectCursor].readPressure() / 100.0;
+  } else if (sensorId == 2320) {
+    sensors_event_t humidityEvent, tempEvent;
+    AHT[objectCursor].getEvent(&humidityEvent, &tempEvent);
+    humidityFromSensor = humidityEvent.relative_humidity;
+    temperatureFromSensor = tempEvent.temperature;
+  } else if (sensorId == 7410) {
+    temperatureFromSensor = adt7410[objectCursor].readTempC();
+  } else if (sensorId == 180) {
+    char status = BMP180[objectCursor].startTemperature();
+    if (status != 0) {
+      delay(status);
+      if (BMP180[objectCursor].getTemperature(temperatureFromSensor) != 0) {
+        if (BMP180[objectCursor].startPressure(3) != 0) {
+          delay(status);
+          BMP180[objectCursor].getPressure(pressureFromSensor, temperatureFromSensor);
+        }
+      }
+    }
+  } else if (sensorId == 85) {
+    temperatureFromSensor = BMP085d[objectCursor].readTemperature();
+    pressureFromSensor = BMP085d[objectCursor].readPressure() / 100.0;
+  } else if (sensorId == 75) {
+    temperatureFromSensor = LM75[objectCursor].readTemperatureC();
+  } else {
+    // no sensor
+  }
+  if (!isnan(temperatureFromSensor)) { 
+    sensorValueStr[0] = temperatureFromSensor;
+  }
+  if (!isnan(pressureFromSensor)) { 
+    sensorValueStr[1] = pressureFromSensor;
+  }
+  if (!isnan(humidityFromSensor)) { 
+    sensorValueStr[2] = humidityFromSensor;
+  }
+  if (!isnan(gasFromSensor)) { 
+    sensorValueStr[3] = gasFromSensor;
+  }
+  uint32_t freeHeap = ESP.getFreeHeap();
+  uint32_t maxBlock = ESP.getMaxFreeBlockSize();
+  uint32_t fragPct = 100 - (maxBlock * 100 / freeHeap);
+
+  String out="";
+  for(int fieldCounter = 0; fieldCounter<16; fieldCounter++) {
+    bool wasSpecifiedInSensorString = false;
+    if (ordinalOfOverwrite != nullptr) {
+      for(int i=0; i<4; i++) {
+        if(ordinalOfOverwrite[i] == fieldCounter) {
+          if(ordinalOfOverwrite[i] > -1) {
+            out +=  sensorValueStr[i];
+            wasSpecifiedInSensorString = true;
+            continue;
+          }
+        } 
+      }
+    }
+    if(!wasSpecifiedInSensorString) {
+      if (ci[SEND_TELEMETRY_TYPE_IN_RESERVED] == TELEMETRY_TYPE_MEMORY) {
+        if (fieldCounter == 12) {
+          out += String(freeHeap);
+  
+        } else if (fieldCounter == 13) {
+          out += String(maxBlock);
+  
+        } else if (fieldCounter == 14) {
+          out += String(fragPct);
+        }
+      } else if (ci[SEND_TELEMETRY_TYPE_IN_RESERVED] == TELEMETRY_TYPE_TIMING) {
+        if (fieldCounter == 12 && loopCount > 0) {
+          out += String(millis()/loopCount);
+  
+        } else if (fieldCounter == 13 && loopCount > 0) {
+          //out += String(serialByteCount/loopCount);
+  
+        //} else if (fieldCounter == 14  && connectionCount > 0) {
+          //out += String(millisecondsConnecting/connectionCount);
+        } else if (fieldCounter == 15) {
+          //out += String(serialByteCount);
+        } 
+      }
+      if(fieldCounter == 0) {
+        out += nullifyOrNumber(temperatureFromSensor);
+      } else if (fieldCounter == 1){
+        out += nullifyOrNumber(pressureFromSensor);
+      } else if (fieldCounter == 2) {
+        out += nullifyOrNumber(humidityFromSensor);
+      } else if (fieldCounter == 3) {
+        out += nullifyOrNumber(gasFromSensor);
+      } else if (fieldCounter == 4) {
+        out += nullifyOrNumber(angleFromSensor);
+      } else if (fieldCounter == 5) {
+        out += nullifyOrNumber(magnitudeFromSensor);
+      }
+    }
+    out += "*";
+  }
+ 
+  // offline FRAM logging  
+  //not supported
+  out += String(sensorId) + "*" + deviceFeatureId +  "*" + sensorName + "*" + String(consolidateAllSensorsToOneRecord); 
+  return out;
+}
+
   
 void loop(){
   timeClient.update();
@@ -84,8 +536,11 @@ void loop(){
   if(totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > ci[POLLING_GRANULARITY] && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
     //Serial.println(millis());
     if(millis() - connectTimes[modeDeviceSwitcher] > ci[REBOOT_POLLING_TIMEOUT] * 1000 && millis() > ci[ALLOWANCE_FOR_BOOT] * 1000) {
-      Serial.print("Too long to poll! Seconds:");
-      Serial.println((millis() - connectTimes[modeDeviceSwitcher]) / 1000);
+      if(ci[DEBUG] > 0) {
+        textOut(F("Too long to poll! Seconds:"));
+        textOut((String)((millis() - connectTimes[modeDeviceSwitcher]) / 1000));
+        textOut("\n");
+      }
       rebootEsp();
     }
     if(millis() - timeOutForServerDataUpdates > 60 * 1000 && millis() - lastScreenInit  > ci[UI_HIATUS] * 1000 ) {  //every ci[UI_HIATUS] seconds of idle, reset screen
@@ -169,7 +624,7 @@ void loop(){
       }
     }
   }
-      
+  server.handleClient();   
 }
 
 /////////////////////////////////////////////////////
@@ -239,12 +694,12 @@ void wiFiConnect() {
  
         if (wiFiSeconds > wifiTimeoutToUse) {
           if(ci[DEBUG] > 1) {
-            Serial.println("");
-            Serial.println(F("WiFi taking too long"));
+            textOut("");
+            textOut(F("WiFi taking too long\n"));
           }
  
           if(ci[DEBUG] > 1) {
-            Serial.println(F("trying another"));
+            textOut(F("trying another\n"));
           }
           wiFiSeconds = 1;
           initialAttemptPhase = false;
@@ -262,7 +717,8 @@ void wiFiConnect() {
       connected = true;
       currentWifiIndex = (ssidIndex + 1) % NUM_WIFI_CREDENTIALS; // next SSID next time
       if(ci[DEBUG] > 1) {
-        Serial.printf("\nConnected to %s, IP: %s\n", wifiSsid, WiFi.localIP().toString().c_str());
+        textOut(F("\nConnected to ") + (String)wifiSsid    + F(", IP: ") +  WiFi.localIP().toString());
+        textOut("\n");
       }
       ipAddress = WiFi.localIP().toString();
       ourIpAddress = ipAddress;
@@ -311,7 +767,7 @@ void getWeatherData() {
 
 void getDeviceInfo() { //goes on the internet to get the latest ip addresses of the various things to connect to. otherwise get them from like EEPROM
   String url;
-  String remoteDatastring = (String)ci[WEATHER_DEVICE] + "*" + (String)ci[CONTROL_DEVICE] +  "*" + (String)millis();
+  String remoteDatastring =  (String)ci[DEVICE_ID] + "*" + (String)ci[WEATHER_DEVICE] + "*" + (String)ci[CONTROL_DEVICE];
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
   //url = String(cs[URL_GET]) + "?k2=" + encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getdevices&data=" +  remoteDatastring;
   url.reserve(256);
@@ -326,18 +782,22 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   deviceJson = retLine;
   DeserializationError error = deserializeJson(deviceJsonBuffer, retLine);
   String ipAddress;
+  String thisDeviceName;
   int deviceId;
   bool eepromUpdateNeeded = false;
   for(int i=0; i<deviceJsonBuffer["devices"].size(); i++) {
       ipAddress = (String)deviceJsonBuffer["devices"][i]["ip_address"];
       deviceId = (int)deviceJsonBuffer["devices"][i]["device_id"];
+      thisDeviceName = (String)deviceJsonBuffer["devices"][i]["name"];
       if(ci[DEBUG] > 6){
           textOut(ipAddress);
           textOut(": ");
           textOut(String(deviceId));
           textOut("\n");
       }
-      
+      if(deviceId == (int)ci[DEVICE_ID]){
+        deviceName = thisDeviceName;
+      }
       if(deviceId == (int)ci[WEATHER_DEVICE]){
         if(weatherIpAddress != ipAddress){
           weatherIpAddress = ipAddress; 
@@ -385,9 +845,9 @@ void getControlFormData() {
   } else {
     url =  (String)"/readLocalData";
   }
-  String retLine = endpointRequest("device control", modeDeviceSwitcher, controlIpAddress, url);
+  String retLine = endpointRequest("get device_feature status", modeDeviceSwitcher, controlIpAddress, url);
   if(!actuallyJustADeviceStateToggle) {
-    updateScreen(retLine, 0, false); 
+    updateScreen(retLine, 0, false, true); 
   }
 }
 
@@ -407,9 +867,10 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
 
 void controlPoll() {
   String url;
-  String remoteDatastring =  "||||||0*-1*0*" + ourIpAddress + "*1*1*0*0|1|" + joinPinMapValsOnDelimiter("*");
+  String remoteDatastring = weatherDataString(ci[SENSOR_ID], ci[SENSOR_SUB_TYPE], ci[SENSOR_DATA_PIN], ci[SENSOR_POWER_PIN], ci[SENSOR_I2C], NULL, 0, deviceName, nullptr, 0);;
+  remoteDatastring += "||||||0*-1*0*" + ourIpAddress + "*1*1*0*0|1|" + joinPinMapValsOnDelimiter("*");
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
-  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=savedata&data=" + remoteDatastring;
+  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=savedata&data=" + urlEncode(remoteDatastring, true);
   String retLine = endpointRequest("control poll", modeControlPoll, cs[HOST_GET], url);
 }
 
@@ -441,6 +902,9 @@ String endpointRequest(String returnedType, int requestMode, String host, String
       return "";
     }
   }
+  if(ci[DEBUG] > 3) {
+     textOut(F("------Attempting ") + returnedType + "...\n");
+  }
   WiFiClient clientGet;
   /*
   Serial.print(returnedType);
@@ -450,14 +914,19 @@ String endpointRequest(String returnedType, int requestMode, String host, String
   Serial.println(outputMode);
   */
   int attempts = 0;
+  clientGet.setTimeout(500);
   String retLine = "";
-  while(!clientGet.connect(host, 80) && attempts < ci[CONNECTION_RETRY_NUMBER]) {
+  while(attempts < ci[CONNECTION_RETRY_NUMBER]) {
     attempts++;
-    delay(100);
+    if (clientGet.connect(host, 80)) {
+        break;
+    }
+    yield();
+    delay(20);
   }
   if (attempts >= ci[CONNECTION_RETRY_NUMBER]) {
     if(ci[DEBUG] > 3) {
-       textOut(returnedType + F(" connection failed"));
+       textOut(returnedType + F(" connection failed\n"));
     }
     clientGet.stop();
     return "";
@@ -466,17 +935,19 @@ String endpointRequest(String returnedType, int requestMode, String host, String
          textOut(url);
          textOut("\n");
       }
-     clientGet.println("GET " + url + " HTTP/1.1");
-     clientGet.print("Host: ");
-     clientGet.println(host.c_str());
-     clientGet.println("User-Agent: ESP8266/1.0");
-     clientGet.println("Accept-Encoding: identity");
-     clientGet.println("Connection: close\r\n\r\n");
+      clientGet.println("GET " + url + " HTTP/1.1");
+      clientGet.print("Host: ");
+      clientGet.println(host.c_str());
+      clientGet.println("User-Agent: ESP8266/1.0");
+      clientGet.println("Accept-Encoding: identity");
+      clientGet.println("Connection: close");
+      clientGet.println();
      unsigned long timeoutP = millis();
      while (clientGet.available() == 0) {
+       yield();
+       /*
        if (millis() - timeoutP > 10000) {
         if(clientGet.connect(cs[HOST_GET], 80)){
-         //timeOffset = timeOffset + timeSkewAmount; //in case two probes are stepping on each other, make this one skew a 20 seconds from where it tried to upload data
          clientGet.println("GET / HTTP/1.1");
          clientGet.print("Host: ");
          clientGet.println(host.c_str());
@@ -486,8 +957,10 @@ String endpointRequest(String returnedType, int requestMode, String host, String
         }//if (clientGet.connect(
         //clientGet.stop();
         break;
-       } //if( millis() -  
+       } //if( millis() -
+       */  
      }
+ 
     delay(microDelay); //see if this improved data reception. OMG IT TOTALLY WORKED!!!
     while(clientGet.available()){
       if(requestMode > -1) {
@@ -589,11 +1062,13 @@ void backlightOn() {
   backlightOnTime = millis();
 }
 
-void updateScreen(String json, char startLine, bool withInit) { //handles the display of everything
+void updateScreen(String json, char startLine, bool withInit, bool clearScreen) { //handles the display of everything
   disableInterrupts();
   allowInterrupts = false;
   bool showTimingDebugInfo = false;
-  lcd.clear();
+  if(clearScreen) {
+    lcd.clear();
+  }
   char buffer[12];
   if(currentMode == modeWeather) {
     char directionIndication = ' ';
@@ -748,10 +1223,12 @@ void updateScreen(String json, char startLine, bool withInit) { //handles the di
 
 void moveCursorUp(){
   if(currentMode != modeDeviceSwitcher) {
+    //Serial.print("MODE WRONG: ");
+    //Serial.println(currentMode);
     return;
   }
   if(ci[DEBUG] > 12) {
-    textOut("up: ");
+    textOut(F("up: "));
     textOut((String)menuCursor);
     textOut("\n");
   }
@@ -766,15 +1243,18 @@ void moveCursorUp(){
     //scroll screen up:
     menuBegin--;
     menuCursor--;
-    updateScreen("", menuBegin, false);
+    updateScreen("", menuBegin, false, false);
   } else {
     menuCursor--;
     if(menuCursor < 0  || menuCursor > 250) {
-      Serial.print(" less than zero ");
-      Serial.println((int)menuCursor);
+      if(ci[DEBUG] > 12) {
+        textOut(F(" less than zero "));
+        textOut((String)menuCursor);
+        textOut("\n");
+      }
       menuCursor = 0;
     }
-    updateScreen("", menuBegin, false);
+    updateScreen("", menuBegin, false, false);
   }
   if(menuCursor == totalScreenLines) {
     //menuCursor = totalScreenLines - 1;
@@ -782,8 +1262,12 @@ void moveCursorUp(){
   //lcd.setCursor(0, menuCursor);
   lcd.setCursor(0, (menuCursor - menuBegin));
   lcd.print(">");
-  Serial.println((int)menuCursor);
+  if(ci[DEBUG] > 12) {
+    textOut((String)menuCursor);
+    textOut("\n");
+  }
 }
+
 void moveCursorDown(){
   if(currentMode != modeDeviceSwitcher) {
     return;
@@ -802,16 +1286,22 @@ void moveCursorDown(){
   if(menuCursor > totalScreenLines - 1) {
     //scroll screen up:
     menuBegin = menuCursor-(totalScreenLines - 1);
-    Serial.print(" Menu begin: ");
-    Serial.println((int)menuBegin);
-    updateScreen("", menuBegin, false);
+    if(ci[DEBUG] > 12) {
+      textOut(F(" Menu begin: "));
+      textOut((String)menuBegin);
+      textOut("\n");
+    }
+    updateScreen("", menuBegin, false, true);
     lcd.setCursor(0, totalScreenLines - 1);
   } else {
-    updateScreen("", menuBegin, false);
+    updateScreen("", menuBegin, false, false);
     lcd.setCursor(0, menuCursor);
   }
   lcd.print(">");
-  Serial.println((int)menuCursor);
+  if(ci[DEBUG] > 12) {
+    textOut((String)menuCursor);
+    textOut("\n");
+  }
 }
 
 void toggleDevice(){
@@ -826,7 +1316,7 @@ void toggleDevice(){
     textOut((String)menuCursor);
     textOut("\n");
   }
-  //updateScreen("", menuBegin, false);
+  //updateScreen("", menuBegin, false, true);
   //lcd.setCursor(0,0);
   //lcd.print("Saving...");
   if(menuCursor > totalScreenLines - 1) {
@@ -850,8 +1340,8 @@ void toggleDevice(){
 
 void advanceMode() {
   modeCursor++;
-  if(modeCursor >= modeCount) {
-    modeCursor = 0;
+  if(modeCursor >= 3) { //mode 3 isn't used in the menu system
+    modeCursor = 0; 
   }
   currentMode = modes[modeCursor];
   if(ci[DEBUG] > 12) {
@@ -859,7 +1349,7 @@ void advanceMode() {
     textOut((String)currentMode);
     textOut("\n");
   }
-  updateScreen("", menuBegin, false);
+  updateScreen("", menuBegin, false, true);
 }
  
 void buttonPushed() {
@@ -868,6 +1358,7 @@ void buttonPushed() {
   if(!allowInterrupts) {
     return;
   }
+  backlightOn();
   disableInterrupts();
   boolean skipButtonFunction = false;
   if(lastTimeButtonPushed == 0 || millis() - lastTimeButtonPushed > 150) { //150 millisecond debounce
@@ -883,17 +1374,20 @@ void buttonPushed() {
   for(volatile char i=0; i<buttonNumber; i++) {
     hardwarePinNumber = buttonPins[i];
     val = digitalRead(hardwarePinNumber);
-    
     if(val == 1) {
+      //Serial.print("Button: ");
+      //Serial.println((String)(i + 48)); //show it as a number
       if(millis() - backlightOnTime > ci[BACKLIGHT_TIMEOUT] * 1000) {
         skipButtonFunction = true; //if we're in LCD blackout, don't do button function, just turn on backlight
       }
       
       if(!skipButtonFunction){
         if(hardwarePinNumber == buttonUp) {
+          //Serial.println("up");
           moveCursorUp();
         }
         if(hardwarePinNumber == buttonDown) {
+          //Serial.println("down");
           moveCursorDown();
         }
         if(hardwarePinNumber == buttonChange) {
@@ -905,7 +1399,6 @@ void buttonPushed() {
       }
     }
   }
-  backlightOn();
   enableInterrupts();
 }
 
