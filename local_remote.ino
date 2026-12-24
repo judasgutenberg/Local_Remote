@@ -568,7 +568,6 @@ void loop(){
           Serial.println(ci[POLLING_GRANULARITY] * 1000);
           */
           controlPoll();
-          updateTimes[modeControlPoll] = millis();
         }
         if(temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
           if(temperatureValue == -100) {
@@ -812,22 +811,22 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   DeserializationError error = deserializeJson(deviceJsonBuffer, retLine);
   String ipAddress;
   String thisDeviceName;
-  int deviceId;
+  int thisDeviceId;
   bool eepromUpdateNeeded = false;
   for(int i=0; i<deviceJsonBuffer["devices"].size(); i++) {
       ipAddress = (String)deviceJsonBuffer["devices"][i]["ip_address"];
-      deviceId = (int)deviceJsonBuffer["devices"][i]["device_id"];
+      thisDeviceId = (int)deviceJsonBuffer["devices"][i]["device_id"];
       thisDeviceName = (String)deviceJsonBuffer["devices"][i]["name"];
       if(ci[DEBUG] > 6){
           textOut(ipAddress);
           textOut(": ");
-          textOut(String(deviceId));
+          textOut(String(thisDeviceId));
           textOut("\n");
       }
-      if(deviceId == (int)ci[DEVICE_ID]){
-        deviceName = thisDeviceName;
+      if(thisDeviceId == (int)ci[DEVICE_ID]){
+        deviceName = thisDeviceName; //set the global deviceName -- allows us to show that info elsewhere
       }
-      if(deviceId == (int)ci[WEATHER_DEVICE]){
+      if(thisDeviceId == (int)ci[WEATHER_DEVICE]){
         if(weatherIpAddress != ipAddress){
           weatherIpAddress = ipAddress; 
           const char* cString = weatherIpAddress.c_str();
@@ -835,7 +834,7 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
           eepromData.weatherIpAddress[sizeof(eepromData.weatherIpAddress) - 1] = '\0';
           eepromUpdateNeeded = true;
         }            
-      } if(deviceId == (int)ci[CONTROL_DEVICE]){
+      } if(thisDeviceId == (int)ci[CONTROL_DEVICE]){
         if(controlIpAddress != ipAddress){
           controlIpAddress = ipAddress; 
           const char* cString = controlIpAddress.c_str();
@@ -945,6 +944,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
   Serial.print(": ");
   Serial.println(outputMode);
   */
+  bool success = false;
   int attempts = 0;
   clientGet.setTimeout(500);
   String retLine = "";
@@ -995,10 +995,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
  
     delay(microDelay); //see if this improved data reception. OMG IT TOTALLY WORKED!!!
     while(clientGet.available()){
-      if(requestMode > -1) {
-        updateTimes[requestMode] = millis();
-      }
-      String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
+      retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
       if(retLine.charAt(0) == '{') {
         if(ci[DEBUG] > 3) {
@@ -1008,22 +1005,23 @@ String endpointRequest(String returnedType, int requestMode, String host, String
         }
         if(requestMode != modeWeather){
           if(retLine.indexOf("\"error\"") < 0) {
-            if(specialUrl != "") {
-              specialUrl = "";
-            }
-            return retLine;
+            success = true;
+            specialUrl = "";
+            break;
           }
         }
       } else if(retLine.indexOf('*') > 0) {
         if(requestMode == modeWeather){
+          success = true;
           if(ci[DEBUG] > 4) {
             textOut(returnedType + F(" delimited data: "));
             textOut(retLine);
             textOut("\n");
           }
-          return retLine;
+          break;
         }
       } else if (retLine.charAt(0) == '|' && retLine.charAt(1) == '!' || retLine.charAt(0) == '!' ) {
+          success = true;
           //instant commands coming from the backend will have a commandId set to -2.  the absolute value of that, 2, ends up being the outputMode
           if(retLine.charAt(0) != '!') {
             retLine = retLine.substring(1); //i am dubious, but the command strings are coming in beginning with "|!"
@@ -1072,6 +1070,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
             //Serial.println("1:---------------------");
             //Serial.println(cmdBuf);
             runCommand(cmdBuf, false);
+            break;
           }
           
       } else {
@@ -1083,8 +1082,19 @@ String endpointRequest(String returnedType, int requestMode, String host, String
       }
     }
   }  
+  if(requestMode > -1 && success) {
+    updateTimes[requestMode] = millis();
+  }
   clientGet.stop();
-  return "";
+  /*
+  Serial.print("Mode?: ");
+  Serial.print(requestMode);
+  Serial.print("Success?: ");
+  Serial.println(success);
+  */
+  //Serial.print("LINE!!!!?: ");
+  //Serial.println(retLine);
+  return retLine;
 }
 
 
@@ -1223,7 +1233,7 @@ void updateScreen(String json, char startLine, bool withInit, bool clearScreen) 
       DeserializationError error = deserializeJson(jsonBuffer, json);
     }
     if(jsonBuffer["device"]) { //deviceName is a global
-      deviceName = (String)jsonBuffer["device"];
+      //deviceName = (String)jsonBuffer["device"]; //yeah do not do this
     }
     char * nodeName="pins";
     if(jsonBuffer[nodeName]) {
@@ -1846,7 +1856,7 @@ void rtcInitOnBoot() {
   }
   // Each boot increments this
   rtc.rebootCount++;
-  // Start fresh heartbeat
+  // Start fresh heartbeats
   //rtc.lastMillis = 0;
 }
 
