@@ -533,7 +533,7 @@ void loop(){
    */
     lcd.noBacklight(); //power down the backlight if no buttons have been pushed in awhile (configured as backlight_timeout in config.c)
   }
-  if(totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > ci[POLLING_GRANULARITY] * 1000 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
+  if(deviceJson == "" || totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > ci[POLLING_GRANULARITY] * 1000 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
     //Serial.println(millis());
     if(millis() - lastDidSomething > ci[REBOOT_POLLING_TIMEOUT] * 1000 && millis() > ci[ALLOWANCE_FOR_BOOT] * 1000) {
       if(ci[DEBUG] > 0) {
@@ -559,7 +559,7 @@ void loop(){
       //Serial.println(lastCommandLogId);
       if(lastCommandLogId == 0  && responseBuffer == "") {
 
-        if( millis() - updateTimes[modeControlPoll] > ci[POLLING_GRANULARITY] * 1000) {
+        if(updateTimes[modeControlPoll] == 0 || millis() - updateTimes[modeControlPoll] > ci[POLLING_GRANULARITY] * 1000) {
           /*
           Serial.print( millis() - updateTimes[modeControlPoll]);
           Serial.print(" : ");
@@ -569,7 +569,7 @@ void loop(){
           */
           controlPoll();
         }
-        if(temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
+        if(updateTimes[modeWeather] == 0 || temperatureValue == -100 || millis() - updateTimes[modeWeather] > ci[WEATHER_UPDATE_INTERVAL] * 1000) { //get temperatures every ci[WEATHER_UPDATE_INTERVAL] seconds
           if(temperatureValue == -100) {
             lcd.setCursor(0,2);
             lcd.print("Getting weather data");
@@ -583,7 +583,7 @@ void loop(){
           */
           getWeatherData();
         }
-        if (batPercent == -1000 || millis() - updateTimes[modePower] >  ci[ENERGY_UPDATE_INTERVAL] * 1000) { //get values every energy_update_interval (maybe 69) seconds, alright!
+        if (updateTimes[modePower] == 0 ||  batPercent == -1000 || millis() - updateTimes[modePower] >  ci[ENERGY_UPDATE_INTERVAL] * 1000) { //get values every energy_update_interval (maybe 69) seconds, alright!
           if(batPercent == -1000) {
             lcd.setCursor(0,3);
             lcd.print("Getting energy data");
@@ -1108,6 +1108,7 @@ void backlightOn() {
 }
 
 void updateScreen(String json, char startLine, bool withInit, bool clearScreen) { //handles the display of everything
+  clearScreen = true;
   disableInterrupts();
   allowInterrupts = false;
   bool showTimingDebugInfo = false;
