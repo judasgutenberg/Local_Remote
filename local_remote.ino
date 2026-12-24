@@ -161,7 +161,7 @@ void localSetData() {
       localSource = true; //sets the NodeMCU into a mode it cannot get out of until the server sends back confirmation it got the data
     }
   }
-  server.send(200, "text/plain", "Data received");
+  server.send(200, "text/plain", "{\"result\":\"okay\"}");
 }
 
 
@@ -558,7 +558,15 @@ void loop(){
     } else {
       //Serial.println(lastCommandLogId);
       if(lastCommandLogId == 0  && responseBuffer == "") {
+
         if( millis() - updateTimes[modeControlPoll] > ci[POLLING_GRANULARITY] * 1000) {
+          /*
+          Serial.print( millis() - updateTimes[modeControlPoll]);
+          Serial.print(" : ");
+          Serial.print(updateTimes[modeControlPoll]);
+          Serial.print(" : ");
+          Serial.println(ci[POLLING_GRANULARITY] * 1000);
+          */
           controlPoll();
           updateTimes[modeControlPoll] = millis();
         }
@@ -567,6 +575,13 @@ void loop(){
             lcd.setCursor(0,2);
             lcd.print("Getting weather data");
           }
+          /*
+          Serial.print( millis() - updateTimes[modeWeather]);
+          Serial.print(" : ");
+          Serial.print(updateTimes[modeWeather]);
+          Serial.print(" : ");
+          Serial.println(ci[WEATHER_UPDATE_INTERVAL] * 1000);
+          */
           getWeatherData();
         }
         if (batPercent == -1000 || millis() - updateTimes[modePower] >  ci[ENERGY_UPDATE_INTERVAL] * 1000) { //get values every energy_update_interval (maybe 69) seconds, alright!
@@ -574,11 +589,25 @@ void loop(){
             lcd.setCursor(0,3);
             lcd.print("Getting energy data");
           }
+          /*
+          Serial.print( millis() - updateTimes[modePower]);
+          Serial.print(" : ");
+          Serial.print(updateTimes[modePower]);
+          Serial.print(" : ");
+          Serial.println(ci[modePower] * 1000);
+          */
           getEnergyInfo();
         } 
-        if(updateTimes[modeDeviceSwitcher] == 0 || millis() - updateTimes[0] > ci[POLLING_GRANULARITY] * 1000) {
+        if(updateTimes[modeDeviceSwitcher] == 0  || specialUrl != ""  || millis() - updateTimes[modeDeviceSwitcher] > ci[POLLING_GRANULARITY] * 1000) {
           //Serial.println("get form data");
           if(lastCommandLogId == 0) {
+            /*
+            Serial.print( millis() - updateTimes[modeDeviceSwitcher]);
+            Serial.print(" : ");
+            Serial.print(updateTimes[modeDeviceSwitcher]);
+            Serial.print(" : ");
+            Serial.println(ci[POLLING_GRANULARITY] * 1000);
+            */
             getControlFormData();
           }
         }
@@ -840,7 +869,7 @@ void getControlFormData() {
   //Serial.println(specialUrl);
   if(specialUrl != "") {
     url =  (String)specialUrl;
-    specialUrl = "";
+    //specialUrl = "";
     actuallyJustADeviceStateToggle = true;
   } else {
     url =  (String)"/readLocalData";
@@ -904,6 +933,9 @@ String endpointRequest(String returnedType, int requestMode, String host, String
   }
   if(ci[DEBUG] > 3) {
      textOut(F("------Attempting ") + returnedType + "...\n");
+     if(specialUrl != "") {
+      textOut(F("---------Special URL: ") + specialUrl + "...\n");
+     }
   }
   WiFiClient clientGet;
   /*
@@ -964,7 +996,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
     delay(microDelay); //see if this improved data reception. OMG IT TOTALLY WORKED!!!
     while(clientGet.available()){
       if(requestMode > -1) {
-        connectTimes[requestMode] = millis();
+        updateTimes[requestMode] = millis();
       }
       String retLine = clientGet.readStringUntil('\r');//when i was reading string until '\n' i didn't get any JSON most of the time!
       retLine.trim();
@@ -976,6 +1008,9 @@ String endpointRequest(String returnedType, int requestMode, String host, String
         }
         if(requestMode != modeWeather){
           if(retLine.indexOf("\"error\"") < 0) {
+            if(specialUrl != "") {
+              specialUrl = "";
+            }
             return retLine;
           }
         }
@@ -1125,7 +1160,7 @@ void updateScreen(String json, char startLine, bool withInit, bool clearScreen) 
     lcd.print("% rel");
     if(showTimingDebugInfo) {
       lcd.setCursor(17, 0);
-      lcd.print((millis() - updateTimes[1])/1000);
+      lcd.print((millis() - updateTimes[modeWeather])/1000);
     }
   } else if(currentMode == modePower) {
     char format[] = "%6d";
