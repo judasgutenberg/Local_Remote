@@ -73,7 +73,7 @@ void IRAM_ATTR onTimer() { //a watchdog using a timer and an interrupt
   }
   timer1_write(500000); // Re-arm: DIV16 is 5 MHz, so 100 ms
 }
-
+/*
 void maintainServerArp(IPAddress serverIP) {
   if (WiFi.status() == WL_CONNECTED && millis() - lastArpKeepAlive >= 60000) {
     lastArpKeepAlive = millis();
@@ -135,7 +135,7 @@ bool nativePing(IPAddress ip) {
   }
   return pingSuccess;
 }
- 
+ */
 ////////////////////////////////
 
 
@@ -146,7 +146,7 @@ void setup(){
   timer1_attachInterrupt(onTimer);
   timer1_enable(TIM_DIV16, TIM_EDGE, TIM_SINGLE);
   timer1_write(500000);
-  randomizeLocalTcpPort();
+  //randomizeLocalTcpPort();
 
  
   lcd.begin(ci[DISPLAY_ADDRESS], 20, totalScreenLines);
@@ -167,23 +167,19 @@ void setup(){
   lcd.print(F("Starting..."));
   wiFiConnect();
   enableInterrupts();
-  EEPROM.begin(sizeof(nonVolatileStruct));
-  if(EEPROM.percentUsed()>=0) {
-    EEPROM.get(0, eepromData);
+  bool hadStoredIpInfo = iPInfoFromFile();
+  if(hadStoredIpInfo) {
     if(ci[DEBUG] > 0) {
-      textOut(F("EEPROM has data from a previous run. "));
-      textOut((String)EEPROM.percentUsed());
-      textOut(F("% of ESP flash space currently used\n"));
+      textOut(F("File system has IP info from a previous run\n"));
     }
-    controlIpAddress = (String)eepromData.controlIpAddress;
-    weatherIpAddress = (String)eepromData.weatherIpAddress;
   } else {
     if(ci[DEBUG] > 0) {
-      textOut("EEPROM size changed - EEPROM data zeroed\n");   
-      EEPROM.commit(); 
+      textOut("File system has no IP info\n");    
     }
   }
 
+  
+ 
   server.on("/", handleRoot);      //Displays a form where devices can be turned on and off and the outputs of sensors
   server.on("/readLocalData", localShowData);
   server.on("/weatherdata", handleWeatherData);
@@ -751,10 +747,12 @@ void loop(){
   }
   doSerialCommands();
   server.handleClient(); 
+  /*
   IPAddress weatherIp;
   IPAddress controlIp;
   maintainServerArp(weatherIp.fromString(weatherIpAddress));
   maintainServerArp(controlIp.fromString(controlIpAddress));  
+  */
 }
 
 /////////////////////////////////////////////////////
@@ -914,7 +912,7 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   String ipAddress;
   String thisDeviceName;
   int thisDeviceId;
-  bool eepromUpdateNeeded = false;
+  bool ipFileUpdateNeeded = false;
   for(int i=0; i<deviceJsonBuffer["devices"].size(); i++) {
       ipAddress = (String)deviceJsonBuffer["devices"][i]["ip_address"];
       thisDeviceId = (int)deviceJsonBuffer["devices"][i]["device_id"];
@@ -931,32 +929,21 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
       if(thisDeviceId == (int)ci[WEATHER_DEVICE]){
         if(weatherIpAddress != ipAddress){
           weatherIpAddress = ipAddress; 
-          const char* cString = weatherIpAddress.c_str();
-          std::strncpy(eepromData.weatherIpAddress, cString, sizeof(eepromData.weatherIpAddress));
-          eepromData.weatherIpAddress[sizeof(eepromData.weatherIpAddress) - 1] = '\0';
-          eepromUpdateNeeded = true;
+          ipFileUpdateNeeded = true;
         }            
-      } if(thisDeviceId == (int)ci[CONTROL_DEVICE]){
+      } 
+      if(thisDeviceId == (int)ci[CONTROL_DEVICE]){
         if(controlIpAddress != ipAddress){
           controlIpAddress = ipAddress; 
-          const char* cString = controlIpAddress.c_str();
-          std::strncpy(eepromData.controlIpAddress, cString, sizeof(eepromData.controlIpAddress));
-          eepromData.controlIpAddress[sizeof(eepromData.controlIpAddress) - 1] = '\0';
-          eepromUpdateNeeded = true;
+          ipFileUpdateNeeded = true;
         }
       }
   }
-  if(eepromUpdateNeeded) {
-    EEPROM.put(0, eepromData);
-    if(!EEPROM.commit()){
-      if(ci[DEBUG] > 3) {
-        textOut(F("Eeprom update failed.\n"));
-      }
-    } else {
-      if(ci[DEBUG] > 3) {
-        textOut(F("Eeprom update SUCCEEDED.\n"));
-      }
-    }
+  if(ipFileUpdateNeeded) {
+    saveIpInfo();
+    textOut(F("IP file update SUCCEEDED.\n"));
+  } else {
+    textOut(F("No IP config update SUCCEEDED.\n"));
   }
 }
 
@@ -1052,7 +1039,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
   String retLine = "";
   IPAddress targetIP;
   bool isIp = targetIP.fromString(host);
-  refreshArp(targetIP); //had unreliability using an ESP8266 locally as a server
+  //refreshArp(targetIP); //had unreliability using an ESP8266 locally as a server
   while(attempts < ci[CONNECTION_RETRY_NUMBER]) {
     attempts++;
     bool connected = isIp ? clientGet.connect(targetIP, 80) : clientGet.connect(host.c_str(), 80);
