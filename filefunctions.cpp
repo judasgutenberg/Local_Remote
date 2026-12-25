@@ -621,3 +621,84 @@ void anomalyLog(const String &line) {
   //Serial.println("*" + line + "*");
   //Serial.println("Did the whole thing");
 }
+
+
+////////////////////specific for LOCAL REMOTE///////////
+String ipLoc = "/ipinfo.txt";
+
+bool saveIpInfo() {
+  // Ensure filesystem is mounted (safe even if already mounted)
+  if (!LittleFS.begin()) {
+    //Serial.println("FS Begin Fail");
+    return false;
+  }
+  File f = LittleFS.open(ipLoc, "w"); // append mode
+  if (!f) {
+    //Serial.println("FS Open Fail");
+    return false; // failed to open file
+  }
+  f.print(ci[WEATHER_DEVICE]);
+  f.print(",");
+  f.print("w");
+  f.print(",");
+  f.println(weatherIpAddress);
+  f.print(ci[CONTROL_DEVICE]);
+  f.print(",");
+  f.print("c");
+  f.print(",");
+  f.println(controlIpAddress);
+  f.flush();
+  f.close();
+  //Serial.println("*" + line + "*");
+  //Serial.println("Did the whole thing");
+  return true;
+}
+
+bool iPInfoFromFile() {
+    if (!LittleFS.begin()) {
+        textOut(F("LittleFS mount failed\n"));
+        return false;
+    }
+    char buffer[512];
+    File f = LittleFS.open(ipLoc, "r");
+    if (f) {
+      size_t n = f.readBytes(buffer, sizeof(buffer) - 1);
+      buffer[n] = '\0';
+      f.close();
+    
+      char *saveptr;
+      for (char *line = strtok_r(buffer, "\n", &saveptr);
+           line != nullptr;
+           line = strtok_r(nullptr, "\n", &saveptr)) {
+            // Remove a trailing carriage return from Windows-style CRLF lines
+            size_t len = strlen(line);
+            if (len > 0 && line[len - 1] == '\r') {
+              line[len - 1] = '\0';
+            }
+        
+            //Serial.println(line);
+            char *fieldSaveptr;
+            char *deviceIdPart = strtok_r(line, ",", &fieldSaveptr);
+            char *typePart = strtok_r(nullptr, ",", &fieldSaveptr);
+            char *ipPart = strtok_r(nullptr, ",", &fieldSaveptr);
+            
+            if (deviceIdPart == nullptr || typePart == nullptr || ipPart == nullptr) {
+              textOut("Skipping malformed line\n");
+              return false;
+              continue;
+            }
+            
+            // Process the three parts
+            uint32_t thisId = atoi(deviceIdPart);
+            char thisType = typePart[0];
+            String thisIp = String(ipPart);
+            if(thisType == 'c') {
+              controlIpAddress = thisIp;
+            }
+            if(thisType == 'w') {
+              weatherIpAddress = thisIp;
+            }
+          }
+    }
+    return true;
+}

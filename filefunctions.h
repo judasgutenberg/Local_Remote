@@ -22,6 +22,7 @@ void saveAllConfigToFlash(uint16_t param);
 void handleFileRequest();
 void anomalyLog(const String &line);
 
-
+bool saveIpInfo();
+bool iPInfoFromFile();
 
 #endif
