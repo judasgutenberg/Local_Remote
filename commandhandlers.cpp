@@ -211,6 +211,7 @@ void cmdVersion(String* param, int argCount, bool deferred) {
 
 void cmdPrint(String* param, int argCount, bool deferred) {
   String message = param[0];
+  backlightOn();
   lcd.clear();
   lcd.setCursor(0,0);
   lcd.print(message);

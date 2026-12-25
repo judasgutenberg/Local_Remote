@@ -1,7 +1,7 @@
 #ifndef GLOBALS_H
 #define GLOBALS_H
 
-#define VERSION 1008
+#define VERSION 1010
 #define RTC_MAGIC 0xDEADCA75
 
 
@@ -169,10 +169,21 @@ struct RTCBootInfo {
 
 extern RTCBootInfo rtc;
 extern int pinTotal;
+extern uint32_t serialByteCount;
 
 extern unsigned long lastDataLogTime;
 extern unsigned long localChangeTime;
 extern unsigned long lastPoll;
+////////////////////////////
+extern volatile uint32_t aliveCount; // Incremented by loop after successful work
+extern volatile uint32_t ticksWithoutProgress;
+extern volatile bool stalled;
+extern uint32_t TICKS_BEFORE_STALL; // 50 × 100 ms = 5 seconds
+///////////////////////////
+extern String messageOnDisplay;
+
+extern WiFiUDP arpKeepAliveUdp;
+extern unsigned long lastArpKeepAlive;
 
 extern ESP8266WebServer server;  
 

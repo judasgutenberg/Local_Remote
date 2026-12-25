@@ -26,7 +26,7 @@ String localCopyOfJson;
 long connectionFailureTime = 0;
 bool connectionFailureMode = false;
 bool allowInterrupts = false;
-long timeOutForServerDataUpdates;
+long timeOutForServerDataUpdates = 0;
 long lastTimeButtonPushed = 0;
 long oldWeatherRecordingTime = 0;
 long backlightOnTime = 0;
@@ -107,10 +107,21 @@ bool resendSlavePinInfo = false;
 unsigned long lastPet = 0;
 RTCBootInfo rtc;
 int pinTotal = 12;
+uint32_t serialByteCount = 0;
 
 unsigned long lastDataLogTime = 0;
 unsigned long localChangeTime = 0;
 unsigned long lastPoll = 0;
+////////////////////////////
+volatile uint32_t aliveCount = 0; // Incremented by loop after successful work
+volatile uint32_t ticksWithoutProgress = 0;
+volatile bool stalled = false;
+uint32_t TICKS_BEFORE_STALL = 450; // 450 × 100 ms = 45 seconds
+///////////////////////////
+String messageOnDisplay = "";
+
+WiFiUDP arpKeepAliveUdp;
+unsigned long lastArpKeepAlive = 0;
 
 ESP8266WebServer server(80); //Server on port 80
 

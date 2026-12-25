@@ -32,3 +32,6 @@ int32_t loadCommandStateVersion(int dataToReturn) ;
 
 void rtcMarkStable();
 void rtcWrite(RTCBootInfo &d);
+
+
+void backlightOn();
