@@ -13,6 +13,9 @@ https://github.com/judasgutenberg/Esp8266_RemoteControl
 #include <WebSocketsClient.h>
 #include <WiFiUdp.h>
 #include <NTPClient.h>
+#include <netif/etharp.h>
+#include <lwip/ip_addr.h>
+#include <ping.h>
 
 #include <Adafruit_ADT7410.h>
 #include <DHT.h>
@@ -53,8 +56,99 @@ https://github.com/judasgutenberg/Esp8266_RemoteControl
 
 int microDelay = 20;
 
+/////////////////////////////
+//for some reason this code must be above setup()
+void IRAM_ATTR onTimer() { //a watchdog using a timer and an interrupt
+  static uint32_t lastAliveCount = 0;
+  const uint32_t current = aliveCount;
+  if (current != lastAliveCount) {
+    lastAliveCount = current;
+    ticksWithoutProgress = 0;
+  } else if (ticksWithoutProgress < TICKS_BEFORE_STALL) {
+    ++ticksWithoutProgress;
+    if (ticksWithoutProgress >= TICKS_BEFORE_STALL) {
+      stalled = true;  // Detection only; loop may never read this.
+      rebootEsp();
+    }
+  }
+  timer1_write(500000); // Re-arm: DIV16 is 5 MHz, so 100 ms
+}
+
+void maintainServerArp(IPAddress serverIP) {
+  if (WiFi.status() == WL_CONNECTED && millis() - lastArpKeepAlive >= 60000) {
+    lastArpKeepAlive = millis();
+    arpKeepAliveUdp.beginPacket(serverIP, 9999); // Arbitrary unused port on .33
+    arpKeepAliveUdp.write((uint8_t)0x00);
+    arpKeepAliveUdp.endPacket();
+  }
+}
+
+void refreshArp(IPAddress targetIP) {
+  ip4_addr_t ipaddr;
+  ipaddr.addr = static_cast<uint32_t>(targetIP);
+  for (netif* interface = netif_list; interface != nullptr; interface = interface->next) {
+    if (interface->flags & NETIF_FLAG_UP) {
+      etharp_request(interface, &ipaddr);
+    }
+  }
+  delay(50); // Give the ARP reply time to arrive before TCP SYN
+}
+
+void randomizeLocalTcpPort() {
+  uint8_t skipPorts = (os_random() & 0x3F) + 1; // 1 to 64
+  for (uint8_t i = 0; i < skipPorts; i++) {
+    WiFiClient dummy;
+    // Binding/closing or opening a local UDP/TCP pcb advances lwIP's tcp_port counter
+  }
+}
+//-----------------------
+volatile bool pingFinished = false;
+volatile bool pingSuccess = false;
+
+void onPingRecv(void* arg, void* pdata) {
+  struct ping_resp* resp = (struct ping_resp*)pdata;
+  if (resp->ping_err == 0) {
+    pingSuccess = true;
+  }
+}
+
+void onPingSent(void* arg, void* pdata) {
+  pingFinished = true;
+}
+
+bool nativePing(IPAddress ip) {
+  struct ping_option opt;
+  memset(&opt, 0, sizeof(opt));
+  opt.count = 2;
+  opt.coarse_time = 1; // 1 second between pings
+  opt.ip = static_cast<uint32_t>(ip);
+  opt.recv_function = onPingRecv;
+  opt.sent_function = onPingSent;
+
+  pingFinished = false;
+  pingSuccess = false;
+  ping_start(&opt);
+
+  unsigned long start = millis();
+  while (!pingFinished && millis() - start < 3000) {
+    delay(10);
+  }
+  return pingSuccess;
+}
+ 
+////////////////////////////////
+
+
 void setup(){
   initMasterDefaults();
+  //for watchdog
+  timer1_isr_init();
+  timer1_attachInterrupt(onTimer);
+  timer1_enable(TIM_DIV16, TIM_EDGE, TIM_SINGLE);
+  timer1_write(500000);
+  randomizeLocalTcpPort();
+
+ 
   lcd.begin(ci[DISPLAY_ADDRESS], 20, totalScreenLines);
   if(ci[DEBUG] > 0) {
     Serial.begin(115200);
@@ -205,6 +299,9 @@ void handleSetConfig() {
   }
   server.send(200, "text/plain", "Config " + loc + " set to " + String(val));
 }
+
+
+////////////////////////////////
 
 void startWeatherSensors(int sensorIdLocal, int sensorSubTypeLocal, int i2c, int pinNumber, int powerPin) {
   //i've made all these inputs generic across different sensors, though for now some apply and others do not on some sensors
@@ -516,8 +613,8 @@ String weatherDataString(int sensorId, int sensorSubtype, int dataPin, int power
   return out;
 }
 
-  
 void loop(){
+  ++aliveCount; 
   timeClient.update();
   //Serial.println(responseBuffer);
   if(millis() - (long)backlightOnTime > ci[BACKLIGHT_TIMEOUT] * 1000 && millis()/1000 - (long)backlightOnTime /1000  != 0) {
@@ -531,9 +628,9 @@ void loop(){
     Serial.print((millis() - backlightOnTime)/1000 );
     Serial.println();
    */
-    lcd.noBacklight(); //power down the backlight if no buttons have been pushed in awhile (configured as backlight_timeout in config.c)
+    backlightOff(); //power down the backlight if no buttons have been pushed in awhile (configured as backlight_timeout in config.c)
   }
-  if(deviceJson == "" || totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > ci[POLLING_GRANULARITY] * 1000 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
+  if(updateTimes[modeWeather] == 0 || updateTimes[modePower] == 0 || updateTimes[modeDeviceSwitcher] == 0 || deviceJson == "" || totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > ci[POLLING_GRANULARITY] * 1000 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
     //Serial.println(millis());
     if(millis() - lastDidSomething > ci[REBOOT_POLLING_TIMEOUT] * 1000 && millis() > ci[ALLOWANCE_FOR_BOOT] * 1000) {
       if(ci[DEBUG] > 0) {
@@ -545,7 +642,7 @@ void loop(){
     }
     if(millis() - timeOutForServerDataUpdates > 60 * 1000 && millis() - lastScreenInit  > ci[UI_HIATUS] * 1000 ) {  //every ci[UI_HIATUS] seconds of idle, reset screen
       lcd.init();
-      lcd.noBacklight();
+      backlightOff();
       lastScreenInit = millis();
     }
     if(deviceJson == "") { //good, this makes sure we get deviceJson even if the connection fails or we get a rare permission error
@@ -652,7 +749,12 @@ void loop(){
       }
     }
   }
-  server.handleClient();   
+  doSerialCommands();
+  server.handleClient(); 
+  IPAddress weatherIp;
+  IPAddress controlIp;
+  maintainServerArp(weatherIp.fromString(weatherIpAddress));
+  maintainServerArp(controlIp.fromString(controlIpAddress));  
 }
 
 /////////////////////////////////////////////////////
@@ -684,7 +786,7 @@ void wiFiConnect() {
       WiFi.disconnect(true);
       unsigned long disconnectTime = millis();
       // short wait for disconnect to take effect (non-blocking)
-      while (millis() - disconnectTime < 100) {
+      while (millis() - disconnectTime < 250) {
         yield();
       }
       WiFi.begin(wifiSsid, wifiPassword);
@@ -874,9 +976,9 @@ void getControlFormData() {
     url =  (String)"/readLocalData";
   }
   String retLine = endpointRequest("get device_feature status", modeDeviceSwitcher, controlIpAddress, url);
-  if(!actuallyJustADeviceStateToggle) {
-    updateScreen(retLine, 0, false, true); 
-  }
+  //if(!actuallyJustADeviceStateToggle) {
+    updateScreen(retLine, menuBegin, false);   
+  //}
 }
 
 void getEnergyInfo() { //goes on the internet to get the latest solar energy data for display
@@ -931,7 +1033,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
     }
   }
   if(ci[DEBUG] > 3) {
-     textOut(F("------Attempting ") + returnedType + "...\n");
+     textOut(F("------Attempting ") + returnedType + " at " + host + "...\n");
      if(specialUrl != "") {
       textOut(F("---------Special URL: ") + specialUrl + "...\n");
      }
@@ -946,26 +1048,46 @@ String endpointRequest(String returnedType, int requestMode, String host, String
   */
   bool success = false;
   int attempts = 0;
-  clientGet.setTimeout(500);
+  clientGet.setTimeout(1500);
   String retLine = "";
+  IPAddress targetIP;
+  bool isIp = targetIP.fromString(host);
+  refreshArp(targetIP); //had unreliability using an ESP8266 locally as a server
   while(attempts < ci[CONNECTION_RETRY_NUMBER]) {
     attempts++;
-    if (clientGet.connect(host, 80)) {
+    bool connected = isIp ? clientGet.connect(targetIP, 80) : clientGet.connect(host.c_str(), 80);
+    if (connected) {
         break;
     }
+    clientGet.stop();
     yield();
-    delay(20);
+    delay(attempts * 30);
   }
   if (attempts >= ci[CONNECTION_RETRY_NUMBER]) {
     if(ci[DEBUG] > 3) {
-       textOut(returnedType + F(" connection failed\n"));
+      /*
+      Serial.println("before diag");
+      // --- DIAGNOSTIC PING TEST ---
+      bool okTarget = nativePing(targetIP);
+      bool okGateway = nativePing(WiFi.gatewayIP());
+      Serial.printf("DIAG -> Ping %s: %s | Ping Gateway (%s): %s\n",
+      host.c_str(), okTarget ? "OK" : "FAIL",
+      WiFi.gatewayIP().toString().c_str(), okGateway ? "OK" : "FAIL");
+      Serial.println("after diag");
+      */
+      textOut(returnedType + F(" connection failed\n"));
+      
     }
     clientGet.stop();
     return "";
   } else {
       if(ci[DEBUG] > 2) {
-         textOut(url);
-         textOut("\n");
+        textOut(url);
+        textOut("\n");
+        
+        textOut("Connection tries: ");
+        textOut(String(attempts));
+        textOut("\n");
       }
       clientGet.println("GET " + url + " HTTP/1.1");
       clientGet.print("Host: ");
@@ -1107,11 +1229,19 @@ void backlightOn() {
   backlightOnTime = millis();
 }
 
-void updateScreen(String json, char startLine, bool withInit, bool clearScreen) { //handles the display of everything
-  clearScreen = true;
+void backlightOff() {
+  lcd.noBacklight();
+}
+
+void updateScreen(String json, char startLine, bool withInit) { //handles the display of everything
+  bool clearScreen = true;
   disableInterrupts();
   allowInterrupts = false;
   bool showTimingDebugInfo = false;
+
+  if(messageOnDisplay != "") { //if there is a message, do not update screen
+    return;
+  }
   if(clearScreen) {
     lcd.clear();
   }
@@ -1247,10 +1377,15 @@ void updateScreen(String json, char startLine, bool withInit, bool clearScreen) 
           //Serial.println(friendlyPinName);
           value = (int)jsonBuffer[nodeName][i]["value"];
           id = (String)jsonBuffer[nodeName][i]["id"];
-          if(value == 1) {
-            lcd.print(" *" + friendlyPinName.substring(0, 18));
+          if(i == menuCursor) {
+            lcd.print(">");
           } else {
-            lcd.print("  " + friendlyPinName.substring(0, 18));
+            lcd.print(" ");
+          }
+          if(value == 1) {
+            lcd.print("*" + friendlyPinName.substring(0, 18));
+          } else {
+            lcd.print(" " + friendlyPinName.substring(0, 18));
           }
           totalShown++; 
         }
@@ -1289,7 +1424,7 @@ void moveCursorUp(){
     //scroll screen up:
     menuBegin--;
     menuCursor--;
-    updateScreen("", menuBegin, false, false);
+    updateScreen("", menuBegin, false);
   } else {
     menuCursor--;
     if(menuCursor < 0  || menuCursor > 250) {
@@ -1300,7 +1435,7 @@ void moveCursorUp(){
       }
       menuCursor = 0;
     }
-    updateScreen("", menuBegin, false, false);
+    updateScreen("", menuBegin, false);
   }
   if(menuCursor == totalScreenLines) {
     //menuCursor = totalScreenLines - 1;
@@ -1337,10 +1472,10 @@ void moveCursorDown(){
       textOut((String)menuBegin);
       textOut("\n");
     }
-    updateScreen("", menuBegin, false, true);
+    updateScreen("", menuBegin, false);
     lcd.setCursor(0, totalScreenLines - 1);
   } else {
-    updateScreen("", menuBegin, false, false);
+    updateScreen("", menuBegin, false);
     lcd.setCursor(0, menuCursor);
   }
   lcd.print(">");
@@ -1362,7 +1497,7 @@ void toggleDevice(){
     textOut((String)menuCursor);
     textOut("\n");
   }
-  //updateScreen("", menuBegin, false, true);
+  //updateScreen("", menuBegin, false);
   //lcd.setCursor(0,0);
   //lcd.print("Saving...");
   if(menuCursor > totalScreenLines - 1) {
@@ -1395,12 +1530,13 @@ void advanceMode() {
     textOut((String)currentMode);
     textOut("\n");
   }
-  updateScreen("", menuBegin, false, true);
+  updateScreen("", menuBegin, false);
 }
  
 void buttonPushed() {
   //Serial.print("button pushed ");
   //Serial.println(allowInterrupts);
+  messageOnDisplay = "";
   if(!allowInterrupts) {
     return;
   }
@@ -1791,7 +1927,29 @@ int32_t loadCommandStateVersion(int dataToReturn) {
     }
     return lines[dataToReturn];
 }
- 
+
+void doSerialCommands() {
+  static String command;
+  yield();
+  while (Serial.available()) {
+    char c = Serial.read();
+    serialByteCount++;
+    if (c == '\r' || c == '\n') {
+      if (command.length() > 0) {
+        if (ci[DEBUG] > 1) {
+          Serial.print(F("Serial command: "));
+          Serial.println(command);
+        }
+        String fullCommand = "!-1|" + command;
+        runCommand(fullCommand.c_str(), false);
+        command = "";   // reset AFTER parsing
+        return;
+      }
+    } else {
+      command += c;
+    }
+  }
+}
  
 ///////////////////////////////////////////////
 //end of command functions
