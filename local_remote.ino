@@ -941,9 +941,9 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   }
   if(ipFileUpdateNeeded) {
     saveIpInfo();
-    textOut(F("IP file update SUCCEEDED.\n"));
+    textOut(F("IP file update succeeded\n"));
   } else {
-    textOut(F("No IP config update SUCCEEDED.\n"));
+    textOut(F("IP file unchanged\n"));
   }
 }
 

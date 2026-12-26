@@ -33,6 +33,13 @@ void textOut(String data){
   }
 }
 
+String unescapeDelimiters(String str) {
+  str.replace("\x1D", "!");
+  str.replace("\x1E", "*");
+  str.replace("\x1F", "|");
+  return str;
+}
+
 String numericEquivalents(String inVal) {
   String lcInVal = inVal;
   lcInVal.toLowerCase();

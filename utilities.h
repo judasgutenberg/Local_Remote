@@ -14,6 +14,7 @@
 #include <NTPClient.h>
 
 void textOut(String data);
+String unescapeDelimiters(String str);
 String numericEquivalents(String inVal);
 String makeAsteriskString(uint8_t number);
 void logHeap(const char* label);
