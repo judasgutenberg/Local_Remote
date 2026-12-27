@@ -1142,7 +1142,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
           textOut(retLine);
           textOut("\n");
         }
-        if(requestMode != modeWeather){
+        if(requestMode != modeWeather && requestMode != modePower  || (requestMode == modePower && ci[SOLAR_READER_DEVICE] < 1)){
           if(retLine.indexOf("\"error\"") < 0) {
             success = true;
             specialUrl = "";
@@ -1150,7 +1150,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
           }
         }
       } else if(retLine.indexOf('*') > 0) {
-        if(requestMode == modeWeather){
+        if(requestMode == modeWeather || (requestMode == modePower && ci[SOLAR_READER_DEVICE] > 0)){
           success = true;
           if(ci[DEBUG] > 4) {
             textOut(returnedType + F(" delimited data: "));
