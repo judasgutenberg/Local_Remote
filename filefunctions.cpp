@@ -623,8 +623,10 @@ void anomalyLog(const String &line) {
 }
 
 
-////////////////////specific for LOCAL REMOTE///////////
+
+//specific for Local Remote
 String ipLoc = "/ipinfo.txt";
+String deviceJsonLoc = "/deviceinfo.txt";
 
 bool saveIpInfo() {
   // Ensure filesystem is mounted (safe even if already mounted)
@@ -701,4 +703,38 @@ bool iPInfoFromFile() {
           }
     }
     return true;
+}
+
+String getStoredDeviceJson() {
+    if (!LittleFS.begin()) {
+        textOut(F("LittleFS mount failed\n"));
+        return "";
+    }
+    char buffer[2000];
+    File f = LittleFS.open(deviceJsonLoc, "r");
+    if (f) {
+      size_t n = f.readBytes(buffer, sizeof(buffer) - 1);
+      buffer[n] = '\0';
+      f.close();
+      return (String)buffer;
+    }
+    return "";
+} 
+
+
+  
+bool saveStoredDeviceJson(String json) {
+  if (!LittleFS.begin()) {
+    //Serial.println("FS Begin Fail");
+    return false;
+  }
+  File f = LittleFS.open(deviceJsonLoc, "w"); // append mode
+  if (!f) {
+    //Serial.println("FS Open Fail");
+    return false; // failed to open file
+  }
+  f.print(json);
+  f.flush();
+  f.close();
+  return true;
 }

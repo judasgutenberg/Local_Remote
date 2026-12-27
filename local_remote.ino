@@ -904,11 +904,33 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   url += encryptedStoragePassword;
   url += "&device_id=";
   url += ci[DEVICE_ID];
-  url += "&mode=getdevices&data=";
+  url += "&mode=getdevicesnotimestamp&data=";
   url += remoteDatastring;
   String retLine = endpointRequest("device info", -1, cs[HOST_GET], url);
-  deviceJson = retLine;
-  DeserializationError error = deserializeJson(deviceJsonBuffer, retLine);
+  String storedDeviceJson = getStoredDeviceJson();
+  retLine.trim();
+  storedDeviceJson.trim();
+  Serial.println("----------------");
+  Serial.println(storedDeviceJson);
+  Serial.println(retLine);
+  Serial.println("----------------");
+  if(retLine != "") {
+    deviceJson = retLine;
+  } else {
+    deviceJson = storedDeviceJson;
+  }
+  //store retLine if it is different from stored.  Otherwise, use stored value
+  if(retLine != storedDeviceJson && retLine != "") {
+    if(ci[DEBUG] > 3) {
+      textOut("Saving JSON to file\n");
+    }
+    saveStoredDeviceJson(retLine);
+  } else {
+    if(ci[DEBUG] > 3) {
+      textOut("JSON on file matches server\n");
+    }
+  }
+  DeserializationError error = deserializeJson(deviceJsonBuffer, deviceJson);
   String ipAddress;
   String thisDeviceName;
   int thisDeviceId;
