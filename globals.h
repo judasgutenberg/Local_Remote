@@ -1,7 +1,7 @@
 #ifndef GLOBALS_H
 #define GLOBALS_H
 
-#define VERSION 1010
+#define VERSION 1011
 #define RTC_MAGIC 0xDEADCA75
 
 
@@ -56,8 +56,9 @@ extern String deviceName;
 extern String specialUrl;
 extern String ourIpAddress;
 
-extern String controlIpAddress; //stored in EEPROM
-extern String weatherIpAddress; //stored in EEPROM
+extern String controlIpAddress; //stored in LittleFS
+extern String weatherIpAddress; //stored in LittleFS
+extern String solarReaderIpAddress; //stored in LittleFS;
  
 extern const byte buttonNumber;
 extern byte buttonMode;

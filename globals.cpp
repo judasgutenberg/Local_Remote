@@ -13,8 +13,9 @@ String deviceName = "Your Device";
 String specialUrl = "";
 String ourIpAddress;
 
-String controlIpAddress; //stored in EEPROM
-String weatherIpAddress; //stored in EEPROM
+String controlIpAddress; //stored in LittleFS
+String weatherIpAddress; //stored in LittleFS
+String solarReaderIpAddress; //stored in LittleFS
  
  
 byte buttonMode = 13;

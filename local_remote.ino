@@ -895,7 +895,7 @@ void getWeatherData() {
 
 void getDeviceInfo() { //goes on the internet to get the latest ip addresses of the various things to connect to. otherwise get them from like EEPROM
   String url;
-  String remoteDatastring =  (String)ci[DEVICE_ID] + "*" + (String)ci[WEATHER_DEVICE] + "*" + (String)ci[CONTROL_DEVICE];
+  String remoteDatastring =  (String)ci[DEVICE_ID] + "*" + (String)ci[WEATHER_DEVICE] + "*" + (String)ci[CONTROL_DEVICE] + "*" + ci[SOLAR_READER_DEVICE];
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
   //url = String(cs[URL_GET]) + "?k2=" + encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getdevices&data=" +  remoteDatastring;
   url.reserve(256);
@@ -904,33 +904,11 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   url += encryptedStoragePassword;
   url += "&device_id=";
   url += ci[DEVICE_ID];
-  url += "&mode=getdevicesnotimestamp&data=";
+  url += "&mode=getdevices&data=";
   url += remoteDatastring;
   String retLine = endpointRequest("device info", -1, cs[HOST_GET], url);
-  String storedDeviceJson = getStoredDeviceJson();
-  retLine.trim();
-  storedDeviceJson.trim();
-  Serial.println("----------------");
-  Serial.println(storedDeviceJson);
-  Serial.println(retLine);
-  Serial.println("----------------");
-  if(retLine != "") {
-    deviceJson = retLine;
-  } else {
-    deviceJson = storedDeviceJson;
-  }
-  //store retLine if it is different from stored.  Otherwise, use stored value
-  if(retLine != storedDeviceJson && retLine != "") {
-    if(ci[DEBUG] > 3) {
-      textOut("Saving JSON to file\n");
-    }
-    saveStoredDeviceJson(retLine);
-  } else {
-    if(ci[DEBUG] > 3) {
-      textOut("JSON on file matches server\n");
-    }
-  }
-  DeserializationError error = deserializeJson(deviceJsonBuffer, deviceJson);
+  deviceJson = retLine;
+  DeserializationError error = deserializeJson(deviceJsonBuffer, retLine);
   String ipAddress;
   String thisDeviceName;
   int thisDeviceId;
@@ -957,6 +935,12 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
       if(thisDeviceId == (int)ci[CONTROL_DEVICE]){
         if(controlIpAddress != ipAddress){
           controlIpAddress = ipAddress; 
+          ipFileUpdateNeeded = true;
+        }
+      }
+      if(thisDeviceId == (int)ci[SOLAR_READER_DEVICE]){
+        if(solarReaderIpAddress != ipAddress){
+          solarReaderIpAddress = ipAddress; 
           ipFileUpdateNeeded = true;
         }
       }
@@ -990,18 +974,29 @@ void getControlFormData() {
   //}
 }
 
-void getEnergyInfo() { //goes on the internet to get the latest solar energy data for display
+void getEnergyInfo() { //goes on the internet to get the latest solar energy data for display.  but this can also hit a local endpoint instead
   String url;
   String remoteDatastring = (String)millis();
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
-  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getenergyinfo&data=" + remoteDatastring;
-  String retLine = endpointRequest("power", modePower, cs[HOST_GET], url);
-  String energyJson = (String)retLine.c_str();
-  DeserializationError error = deserializeJson(energyJsonBuffer, energyJson);
-  pvPower = (int)energyJsonBuffer["energy_info"]["pv_power"];
-  batPower = (int)energyJsonBuffer["energy_info"]["bat_power"];
-  batPercent = (int)energyJsonBuffer["energy_info"]["bat_percent"];
-  loadPower = (int)energyJsonBuffer["energy_info"]["load_power"];   
+  if(ci[SOLAR_READER_DEVICE] < 1) { //if we don't have a local place to look up solar info, get it from the internet if possible
+    url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getenergyinfo&data=" + remoteDatastring;
+    String retLine = endpointRequest("power", modePower, cs[HOST_GET], url);
+    String energyJson = (String)retLine.c_str();
+    DeserializationError error = deserializeJson(energyJsonBuffer, energyJson);
+    pvPower = (int)energyJsonBuffer["energy_info"]["pv_power"];
+    batPower = (int)energyJsonBuffer["energy_info"]["bat_power"];
+    batPercent = (int)energyJsonBuffer["energy_info"]["bat_percent"];
+    loadPower = (int)energyJsonBuffer["energy_info"]["load_power"]; 
+  } else {
+    String retLine = endpointRequest("power", modePower, solarReaderIpAddress, "/readparsedserial");
+    String parsedSerialItems[12];
+    splitString(retLine, '*', parsedSerialItems, 16);
+    //we will hardcode the locations in the array here, but ideally this would be coming from parsed data disposition
+    batPercent = parsedSerialItems[0].toInt();
+    loadPower = parsedSerialItems[1].toInt();
+    pvPower = parsedSerialItems[2].toInt() + arsedSerialItems[3].toInt();
+    batPercent = parsedSerialItems[4].toInt() / 100;
+  }
 }
 
 void controlPoll() {
@@ -1009,8 +1004,21 @@ void controlPoll() {
   String remoteDatastring = weatherDataString(ci[SENSOR_ID], ci[SENSOR_SUB_TYPE], ci[SENSOR_DATA_PIN], ci[SENSOR_POWER_PIN], ci[SENSOR_I2C], NULL, 0, deviceName, nullptr, 0);;
   remoteDatastring += "||||||0*-1*0*" + ourIpAddress + "*1*1*0*0|1|" + joinPinMapValsOnDelimiter("*");
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
-  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=savedata&data=" + urlEncode(remoteDatastring, true);
+  String pollingMode = "getDeviceData";
+  if(millis() - lastDataLogTime > ci[DATA_LOGGING_GRANULARITY] * 1000) {
+     pollingMode = "savedata";
+  } 
+  url = String(cs[URL_GET]) + "?k2=" + (String)encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=" + pollingMode + "&data=" + urlEncode(remoteDatastring, true);
+  
   String retLine = endpointRequest("control poll", modeControlPoll, cs[HOST_GET], url);
+  if(retLine != "") {
+    if(pollingMode == "savedata") {
+      lastDataLogTime = millis(); //update the global
+    }
+    char buffer[128];
+    strncpy(buffer, retLine.c_str(), sizeof(buffer) - 1);
+    setLocalHardwareToServerStateFromNonJson(buffer);
+  }
 }
 
 
@@ -1227,6 +1235,247 @@ String endpointRequest(String returnedType, int requestMode, String host, String
   //Serial.println(retLine);
   return retLine;
 }
+
+bool hardwareControlStringInvalid(const char *str) {
+  while (*str) {
+    char c = *str;
+
+    bool isValid =
+      (c >= 'A' && c <= 'Z') ||   // uppercase
+      (c >= 'a' && c <= 'z') ||   // lowercase
+      (c >= '0' && c <= '9') ||   // digits
+      (c == '*') ||
+      (c == ' ') ||
+      (c == '.') ||
+      (c == ',') ||
+      (c == '-');
+
+    if (!isValid) {
+      return true; // found a forbidden character
+    }
+
+    str++;
+  }
+
+  return false; // all characters are acceptable citizens
+}
+
+//if the backend sends too much text data at once, it is likely to get gzipped, which is hard to deal with on a microcontroller with limited resources
+//so a better strategy is to send double-delimited data instead of JSON, with data consistently in known ordinal positions
+//thereby making the data payloads small enough that the server never gzips them
+//i've made it so the ESP8266 can receive data in either format. it takes the lead on specifying which format it prefers
+//but if it misbehaves, i can force it to be one format or the other remotely 
+void setLocalHardwareToServerStateFromNonJson(char *nonJsonLine) {
+    if (ci[POLLING_SKIP_LEVEL] < 15) {
+        return;
+    }
+    static int limitCursor = 1;
+    if (limitCursor > 11) {
+        limitCursor = 1;
+    }
+    int pinNumber = 0;
+    int value = -1;
+    int canBeAnalog = 0;
+    int serverSaved = 0;
+
+    char friendlyPinName[50];
+    char nonJsonPinArray[12][60];
+    char nonJsonDatum[64];
+    char nonJsonPinDatum[5][60];
+
+    char pinIdCopy[50];
+    char i2c = 0;
+
+    splitStringToCharArrays(nonJsonLine, '|', nonJsonPinArray, 12);
+
+    int beginLoop = 1;
+    int endLoop = 12;
+
+    if (ci[POLLING_SKIP_LEVEL] == 16) {
+        beginLoop = limitCursor;
+        endLoop = limitCursor + 1;
+        limitCursor++;
+    }
+
+    int foundPins = 0;
+    int initialPinMapSize = pinMap.size();
+    if(ci[DEBUG] == 7) {
+      textOut(F("before hardware loop\n"));
+    }
+    for (int i = beginLoop; i < endLoop; i++) {
+        yield();
+        if(ci[DEBUG] == 7) {
+          textOut(String(i));
+        }
+        strncpy(nonJsonDatum, nonJsonPinArray[i], sizeof(nonJsonDatum) - 1);
+        if(ci[DEBUG] == 7) {
+          textOut(":");
+        }
+        nonJsonDatum[sizeof(nonJsonDatum) - 1] = '\0';
+        if(ci[DEBUG] == 7) {
+          textOut("+");
+        }
+        if (!strchr(nonJsonDatum, '*')){
+          continue;
+        }
+
+        if(hardwareControlStringInvalid(nonJsonDatum)) { //this will handle almost any junked up control string
+          continue;
+        }
+
+        if(i > 8) {
+          //anomalyLog(String(nonJsonDatum));
+          //Serial.println("\n~" + String(nonJsonDatum) + "~");
+        }
+        if(ci[DEBUG] == 7) {
+          textOut("*");
+        }
+
+        splitStringToCharArrays(nonJsonDatum, '*', nonJsonPinDatum, 5);
+        if(ci[DEBUG] == 7) {
+          textOut("|");
+        }
+        yield();
+
+        // ----------------------------
+        // SAFE COPY (DO NOT MUTATE ORIGINAL)
+        // ----------------------------
+        if(ci[DEBUG] == 7) {
+          textOut("-");
+        }
+        //copies nonJsonPinDatum[1] to pinIdCopy:
+        strncpy(pinIdCopy, nonJsonPinDatum[1], sizeof(pinIdCopy) - 1);
+        if(ci[DEBUG] == 7) {
+          textOut("=");
+        }
+        pinIdCopy[sizeof(pinIdCopy) - 1] = '\0';
+        if(ci[DEBUG] == 7) {
+          textOut("^");
+        }
+        char *dotPos = strchr(pinIdCopy, '.');
+        if (dotPos) {
+            *dotPos = '\0';
+            i2c = atoi(pinIdCopy);
+            pinNumber = atoi(dotPos + 1);
+        } else {
+            i2c = 0;
+            pinNumber = atoi(pinIdCopy);
+        }
+        if(ci[DEBUG] == 7) {
+          textOut("$");
+        }
+        value = atoi(nonJsonPinDatum[2]);
+        /*
+        textOut(String(nonJsonDatum));
+        textOut("; ");
+        textOut(String(nonJsonPinDatum[2]));
+        textOut("?=");
+        textOut(String(pinNumber));
+        textOut(":");
+        textOut(String(value));
+        textOut("\n");
+        */
+        canBeAnalog = atoi(nonJsonPinDatum[3]);
+        serverSaved = atoi(nonJsonPinDatum[4]);
+        if(ci[DEBUG] == 7) {
+          textOut("@");
+        }
+        strncpy(friendlyPinName, nonJsonPinDatum[0], sizeof(friendlyPinName) - 1);
+        friendlyPinName[sizeof(friendlyPinName) - 1] = '\0';
+
+        // ----------------------------
+        // IMPORTANT: KEEP ORIGINAL KEY EXACTLY AS BEFORE
+        // ----------------------------
+        char *rawKey = nonJsonPinDatum[1];
+
+        pinName[foundPins] = friendlyPinName;
+        pinList[foundPins] = rawKey;
+        if(ci[DEBUG] == 7) {
+          textOut("#");
+        }
+        // ----------------------------
+        // SAFE MAP ACCESS (NO operator[] INSERT SIDE EFFECTS)
+        // ----------------------------
+        int existingValue = -1;
+        auto it = pinMap.find(rawKey);
+        if (it != pinMap.end()) {
+            existingValue = it->second;
+        }
+        if(ci[DEBUG] == 7) {
+          textOut("(");
+        }
+        if (!localSource || serverSaved == 1) {
+            if (serverSaved == 1) {
+                localSource = false;
+            } else {
+              /*
+                Serial.print("[");
+                Serial.print(nonJsonPinDatum[1]);
+                Serial.println("]");
+                Serial.print(pinMap.size());
+                Serial.print(" ");
+                */
+                auto it = pinMap.find(rawKey);
+                if(ci[DEBUG] == 7) {
+                  textOut("[");
+                }
+                
+                pinMap.erase(rawKey);
+                if(strlen(rawKey) < 8 && (it != pinMap.end()  || initialPinMapSize==0)) { //only insert if initialPinMapSize is 0 or pinMap key was found
+                  pinMap.insert({rawKey, value});
+                }
+                if(ci[DEBUG] == 7) {
+                  textOut("]");
+                }
+                //Serial.println(pinMap.size());
+            }
+        }
+        if(ci[DEBUG] == 7) {
+          textOut(")");
+        }
+        //where we actually change GPIO states on both master and any slaves, but only if there has been an actual change
+        /*
+        textOut(String(i2c));
+        textOut(".");
+        textOut(String(pinNumber));
+        textOut(": ");
+        textOut(String(existingValue));
+        textOut("?=");
+        textOut(String(value));
+        textOut("\n");
+        */
+        if (existingValue != value || resendSlavePinInfo) {
+            if (i2c > 0) {
+                if(ci[DEBUG] == 7) {
+                  textOut(F("before setting slave hardware\n"));
+                }
+                setPinValueOnSlave(i2c, (char)pinNumber, (char)value);
+            } else {
+                //textOut("----------------------------------\n");
+                //textOut(String(pinNumber));
+                //textOut("\n");
+                pinMode(pinNumber, OUTPUT);
+                if(ci[DEBUG] == 7) {
+                  textOut(F("before setting local hardware\n"));
+                }
+                if (canBeAnalog) {
+                    analogWrite(pinNumber, value);
+                } else {
+                    digitalWrite(pinNumber, value > 0 ? HIGH : LOW);
+                }
+            }
+        }
+
+        foundPins++;
+    }
+    if(ci[DEBUG] == 7) {
+      textOut(F("about to leave the hardware setting function\n"));
+    }
+    resendSlavePinInfo = false;
+    pinTotal = foundPins;
+}
+
+
 
 
 ///////////////////////////////////
