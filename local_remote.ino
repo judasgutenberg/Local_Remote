@@ -994,7 +994,7 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
     //we will hardcode the locations in the array here, but ideally this would be coming from parsed data disposition
     batPercent = parsedSerialItems[0].toInt();
     loadPower = parsedSerialItems[1].toInt();
-    pvPower = parsedSerialItems[2].toInt() + arsedSerialItems[3].toInt();
+    pvPower = parsedSerialItems[2].toInt() + parsedSerialItems[3].toInt();
     batPercent = parsedSerialItems[4].toInt() / 100;
   }
 }
