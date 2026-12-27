@@ -7,6 +7,6 @@ This is a local remote client for the ESP8266-based remote control. It's basical
 This local remote uses a NodeMCU controller board (with ESP8266), a 20 by 4 line LCD display (with a YwRobot I2C backpack, with I2C address at decimal 27) and four pushbuttons as a user interface.  
 ![alt text](local_remote_schematic.jpg?raw=true)
 
-The specific information about what is controlled is retrieved via JSON, and this can be scrolled through by a user to turn devices on and off.  The JSON is saved locally so that the Local Remote can work with access only to the local network assuming the JSON describing remote devices is correct.
+The specific information about what is controlled is retrieved via JSON, and this can be scrolled through by a user to turn devices on and off.  The JSON is saved locally so that the Local Remote can work with access only to the local network assuming the saved JSON describing remote devices is still correct.
 
 The four buttons are mode, up, down, and change (aka switch).  Mode allows you to switch the screen from checking on your energy data (from your solar panel and inverter, though for now all I support is SolArk inverters) to monitoring the weather data of some other ESP8266 on the local network to controlling the device_features on a remote controller (possibly a different one from the source of weather data).  The up/down buttons are for moving up and down the scrolling display and the switch allows you to turn an on device off or an off device on.
