@@ -634,7 +634,7 @@ void loop(){
    */
     backlightOff(); //power down the backlight if no buttons have been pushed in awhile (configured as backlight_timeout in config.c)
   }
-  if(updateTimes[modeWeather] == 0 || updateTimes[modePower] == 0 || updateTimes[modeDeviceSwitcher] == 0 || deviceJson == "" || totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > ci[POLLING_GRANULARITY] * 1000 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
+  if(true || updateTimes[modeWeather] == 0 || updateTimes[modePower] == 0 || updateTimes[modeDeviceSwitcher] == 0 || deviceJson == "" || totalMenuItems == 0 || specialUrl != "" || (millis() - lastDidSomething > ci[POLLING_GRANULARITY] * 1000 && ( millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000 || timeOutForServerDataUpdates == 0))) {
     //Serial.println(millis());
     if(millis() - lastDidSomething > ci[REBOOT_POLLING_TIMEOUT] * 1000 && millis() > ci[ALLOWANCE_FOR_BOOT] * 1000) {
       if(ci[DEBUG] > 0) {
@@ -644,10 +644,16 @@ void loop(){
       }
       rebootEsp();
     }
-    if(millis() - timeOutForServerDataUpdates > 60 * 1000 && millis() - lastScreenInit  > ci[UI_HIATUS] * 1000 ) {  //every ci[UI_HIATUS] seconds of idle, reset screen
-      lcd.init();
-      backlightOff();
-      lastScreenInit = millis();
+    if(millis() - timeOutForServerDataUpdates > ci[UI_HIATUS] * 1000) {  //every ci[UI_HIATUS] seconds of idle, reset screen
+      if(messageOnDisplay == "") {
+        lcd.init();
+        backlightOff();
+        menuCursor = 0;
+        menuBegin = 0;
+        currentMode = 0;
+        modeCursor = 0;
+        lastScreenInit = millis();
+      }
     }
     if(deviceJson == "") { //good, this makes sure we get deviceJson even if the connection fails or we get a rare permission error
       //Serial.println("before get device info");
@@ -711,7 +717,7 @@ void loop(){
             getControlFormData();
           }
         }
-        lastDidSomething = millis();
+        
       }
     }
     
@@ -1052,6 +1058,10 @@ void controlPoll() {
     //Serial.println("^^^^^^^^^^^^^^^^^^");
     //Serial.println(retLine);
     setLocalHardwareToServerStateFromNonJson(buffer);
+    char bangPieces[3][60];
+    splitStringToCharArrays(buffer, '!', bangPieces, 3);
+    lastCommandLogId = atoi(bangPieces[2]);
+    runCommand(bangPieces[1], false);
   }
 }
 
@@ -1083,6 +1093,7 @@ String endpointRequest(String returnedType, int requestMode, String host, String
       return "";
     }
   }
+  lastDidSomething = millis();
   if(ci[DEBUG] > 3) {
      textOut(F("------Attempting ") + returnedType + " at " + host + "...\n");
      if(specialUrl != "") {
@@ -1202,11 +1213,13 @@ String endpointRequest(String returnedType, int requestMode, String host, String
           }
           break;
         }
-      } else if (retLine.charAt(0) == '|' && retLine.charAt(1) == '!' || retLine.charAt(0) == '!' ) {
+      }
+      /*
+      else if (retLine.charAt(0) == '|' || retLine.charAt(0) == '!' ) {
           success = true;
           //instant commands coming from the backend will have a commandId set to -2.  the absolute value of that, 2, ends up being the outputMode
           if(retLine.charAt(0) != '!') {
-            retLine = retLine.substring(1); //i am dubious, but the command strings are coming in beginning with "|!"
+            //retLine = retLine.substring(1); //i am dubious, but the command strings are coming in beginning with "|!"
           }
           //Serial.print(returnedType + " delimited data for command: ");
           //Serial.println(retLine);
@@ -1217,8 +1230,8 @@ String endpointRequest(String returnedType, int requestMode, String host, String
           char *line = buf;
       
           if (ci[DEBUG] > 4) {
-            textOut(F("delimited: "));
-            textOut(String(line));
+            textOut(F("delimited data: "));
+            textOut(String(retLine));
             textOut("\n");
           }
           // split in-place on '!'
@@ -1249,13 +1262,15 @@ String endpointRequest(String returnedType, int requestMode, String host, String
             cmdBuf[0] = '!';
             strncpy(cmdBuf + 1, parts[1] ? parts[1] : "", sizeof(cmdBuf) - 2);
             cmdBuf[sizeof(cmdBuf) - 1] = '\0';
-            //Serial.println("1:---------------------");
-            //Serial.println(cmdBuf);
+            Serial.println("1:---------------------");
+            Serial.println(cmdBuf);
             runCommand(cmdBuf, false);
             break;
           }
           
-      } else {
+      } 
+      */
+      else {
         if(ci[DEBUG] > 4) {
            textOut(returnedType +  F(" non-JSON line returned: "));
            textOut(retLine);
@@ -2022,7 +2037,10 @@ void runCommand(const char * commandText, bool deferred){
   String commandArray[4];
   int latency;
   //first get rid of the first character, since all it does is signal that we are receiving a command:
-  const char* cmd = commandText + 1;
+  const char* cmd = commandText;
+  if(cmd[0] == '!') {
+    cmd++;
+  }
   splitString(cmd, '|', commandArray, 3);
   commandId = commandArray[0].toInt();
   command = commandArray[1];
