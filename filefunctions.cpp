@@ -623,7 +623,6 @@ void anomalyLog(const String &line) {
 }
 
 
-
 //specific for Local Remote
 String ipLoc = "/ipinfo.txt";
 String deviceJsonLoc = "/deviceinfo.txt";

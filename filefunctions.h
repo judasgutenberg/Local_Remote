@@ -22,7 +22,6 @@ void saveAllConfigToFlash(uint16_t param);
 void handleFileRequest();
 void anomalyLog(const String &line);
 
-//specific for Local Remote
 bool saveIpInfo();
 bool iPInfoFromFile();
 String getStoredDeviceJson();

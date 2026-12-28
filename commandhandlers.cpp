@@ -210,12 +210,12 @@ void cmdVersion(String* param, int argCount, bool deferred) {
 }
 
 void cmdPrint(String* param, int argCount, bool deferred) {
-  String message = unescapeDelimiters(param[0]);
+  messageOnDisplay = unescapeDelimiters(param[0]); //set the global
   backlightOn();
   lcd.clear();
   lcd.setCursor(0,0);
-  lcd.print(message);
-  textOut(F("Message '") + message +  "' sent\n");
+  lcd.print(messageOnDisplay);
+  textOut(F("Message '") + messageOnDisplay +  "' sent\n");
 }
 
 void cmdRunSlaveSketch(String* param, int argCount, bool deferred) {
@@ -523,7 +523,10 @@ void cmdCat(String* param, int argCount, bool deferred) {
 }
 
 void cmdReadSlaveEeprom(String* param, int argCount, bool deferred) {
- 
+  char buffer[500];
+  readBytesFromSlaveEEPROM((uint16_t)param[0].toInt(), buffer, 500);
+  textOut("EEPROM data:\n");
+  textOut(String(buffer));
 }
 
 ///////////////////////////
@@ -534,16 +537,17 @@ void cmdSetSerialSwap(String* param, int argCount, bool deferred) {
 }
 
 void cmdGetSerialSwap(String* param, int argCount, bool deferred) {
- 
+ textOut(F("Serial swap: ") + String(serialSwapped) + "\n");
 }
 
 void cmdSetSerialLogging(String* param, int argCount, bool deferred) {
- 
+
 }
 
 void cmdGetSerialLogging(String* param, int argCount, bool deferred) {
- 
+
 }
+
 
 void cmdDumpParserConfig(String* param, int argCount, bool deferred) {
  
@@ -557,9 +561,7 @@ void cmdInitSerialParser(String* param, int argCount, bool deferred) {
 /////////////////////
 
 void cmdResetSerial(String* param, int argCount, bool deferred) {
-  setSerialRate(115200); 
-  ETS_UART_INTR_DISABLE();
-  ETS_UART_INTR_ENABLE();
+  setSerialRate((byte)ci[BAUD_RATE_LEVEL]);
   textOut(F("Serial reset\n"));
 }
 
@@ -570,47 +572,99 @@ void cmdDumpConfig(String* param, int argCount, bool deferred) {
 }
 
 void cmdDumpSlaveEeprom(String* param, int argCount, bool deferred) {
- 
+  loadAllConfigFromEEPROM(1, 512);
 }
 
 void cmdSendSlaveSerial(String* param, int argCount, bool deferred) {
- 
+  sendSlaveSerial(param[0].c_str());
+  textOut(F("Serial data sent to slave: ") + param[0] + "\n");
 }
 
 void cmdSetSlaveTime(String* param, int argCount, bool deferred) {
- 
+  sendLong(ci[SLAVE_I2C], 180, param[0].toInt());
+  textOut(F("Slave UNIX time set to: ") + param[0] + "\n");
 }
 
 void cmdGetSlaveTime(String* param, int argCount, bool deferred) {
- 
+  uint32_t unixTime = requestLong(ci[SLAVE_I2C], 181);
+  textOut(F("Slave UNIX time: ") + String(unixTime) + "\n");
 }
 
 void cmdInitSlaveSerial(String* param, int argCount, bool deferred) {
- 
+  enableSlaveSerial(9);
+  textOut(F("Serial on slave initiated\n"));
 }
 
 void getSlaveSerial(String* param, int argCount, bool deferred) {
- 
+  char buffer[500]; 
+  int count = readBytesFromSlaveSerial(buffer, 500);
+  String result = String(buffer).substring(0, count);
+  textOut(result);
 }
 
 void getSlaveParsedDatum(String* param, int argCount, bool deferred) {
- 
+  param[0].trim();
+  uint8_t ordinal = param[0].toInt();
+  uint16_t result = getParsedSlaveDatum(ordinal);
+  textOut(F("Parsed slave value ") + param[0] + ": " + result + "\n");
 }
 
 void updateSlaveFirmware(String* param, int argCount, bool deferred) {
- 
+  String initialHttp = F("http://");
+  millisAtPossibleReboot = millis();
+  param[0].trim(); //this should contain a url for new firmware.  if it begins with "/" assume it is on the same host as everything else
+  String flashUrl = "";
+  textOut(F("Updating slave firmware...\n"));
+  if(param[0].startsWith("http://")) { //if we get a full url
+    flashUrl = param[0];
+  } else if(param[0].charAt(0) == '/') {
+    flashUrl = initialHttp + String(cs[HOST_GET]) + param[0]; //my firmware has an aversion to https!
+  } else { //get the flash file from the backend using its security system, pulling it from the flash update directory, wherever it happens to be
+    String encryptedStoragePassword = encryptStoragePassword(param[0]);
+    flashUrl = initialHttp + String(cs[HOST_GET]) + String(cs[URL_GET]) + "?k2=" + encryptedStoragePassword + "&architecture=" + architecture + "&device_id=" + ci[DEVICE_ID] + "&mode=reflash&data=" + urlEncode(param[0], true);  
+  }
+  //Serial.println(flashUrl);
+  String possibleResult;
+  HTTPClient http;
+  if(urlExists(flashUrl.c_str())){
+    http.begin(clientGet, flashUrl.c_str());
+    int httpCode = http.GET();
+    if (httpCode != HTTP_CODE_OK) {
+        textOut("Flash file failed to load");
+    }
+    uint32_t oldVersion = requestLong(ci[SLAVE_I2C], 160);
+    enterSlaveBootloader();
+    updateSlaveFirmware((String)flashUrl); //synchronous!  
+    //startSlaveUpdate((String)flashUrl);  //for a failed state machine
+    uint32_t newVersion = 0;
+    int waitIterations = 0;
+    while(newVersion == 0  && waitIterations < 20) {
+      newVersion = requestLong(ci[SLAVE_I2C], 160);
+      delay(200);
+      waitIterations++;
+    }
+    textOut("Slave firmware updated from version " + String(oldVersion) + " to " + String(newVersion) + "\n");
+  } else {
+    possibleResult = flashUrl + F(" does not exist; no action taken\n");
+    textOut(possibleResult);
+    possibleEndingMessage = possibleResult;
+  }
 }
 
 void getMasterEepromUsed(String* param, int argCount, bool deferred) {
- 
+  int bytesUsed = loadAllConfigFromEEPROM(2, 0);
+  textOut(F("Slave EEPROM bytes used for master: ") + (String)bytesUsed + "\n");
 }
 
 void getSlaveEepromUsed(String* param, int argCount, bool deferred) {
- 
+  int bytesUsed = loadAllConfigFromEEPROM(2, 512);
+  textOut(F("Slave EEPROM bytes used for slave: ") + (String)(bytesUsed - 512) + "\n");
 }
 
 void getSlave(String* param, int argCount, bool deferred) {
- 
+  param[0].trim(); 
+  uint16_t result = getSlaveConfigItem((byte)param[0].toInt()); 
+  textOut(F("Sought slave configuration: ") + String(result) + "\n");
 }
 
 void setSlaveParserBasis(String* param, int argCount, bool deferred) {
@@ -623,12 +677,32 @@ void setSlaveBasis(String* param, int argCount, bool deferred) {
 }
 
 void setSlave(String* param, int argCount, bool deferred) {
+  String ordinalString = param[0];
+  String value = param[1];
+  int ordinal = ordinalString.toInt();
  
+  if(isInteger(ordinalString)) {
+    setSlaveConfigItem(ordinal, value.toInt());
+    textOut(F("Slave configuration ") + ordinalString + " set to: " + value + "\n");
+  }
 }
 
 
 void runSlave(String* param, int argCount, bool deferred) {
- 
+  String ordinalString = param[0];
+  int ordinal = ordinalString.toInt();
+  String value = param[1];
+  if(value != "") {
+    sendLong(ci[SLAVE_I2C], ordinal, value.toInt());
+    textOut(
+          "Commmand " +
+          ordinalString + F(" run on slave with value: ") +
+          value + "\n"
+        );
+  } else {
+    long result = requestLong(ci[SLAVE_I2C], ordinal);
+    textOut(F("Slave data for command ") + ordinalString + ": " + String(result) + "\n");
+  }
 }
 
 void cmdSet(String* param, int argCount, bool deferred) {

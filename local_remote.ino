@@ -36,9 +36,6 @@ https://github.com/judasgutenberg/Esp8266_RemoteControl
 
 
 #include <LiquidCrystal_I2C.h>
-#include <ESP_EEPROM.h>
-
-
 #include <LittleFS.h>
 #include <NTPClient.h>
 
@@ -73,85 +70,21 @@ void IRAM_ATTR onTimer() { //a watchdog using a timer and an interrupt
   }
   timer1_write(500000); // Re-arm: DIV16 is 5 MHz, so 100 ms
 }
-/*
-void maintainServerArp(IPAddress serverIP) {
-  if (WiFi.status() == WL_CONNECTED && millis() - lastArpKeepAlive >= 60000) {
-    lastArpKeepAlive = millis();
-    arpKeepAliveUdp.beginPacket(serverIP, 9999); // Arbitrary unused port on .33
-    arpKeepAliveUdp.write((uint8_t)0x00);
-    arpKeepAliveUdp.endPacket();
-  }
-}
-
-void refreshArp(IPAddress targetIP) {
-  ip4_addr_t ipaddr;
-  ipaddr.addr = static_cast<uint32_t>(targetIP);
-  for (netif* interface = netif_list; interface != nullptr; interface = interface->next) {
-    if (interface->flags & NETIF_FLAG_UP) {
-      etharp_request(interface, &ipaddr);
-    }
-  }
-  delay(50); // Give the ARP reply time to arrive before TCP SYN
-}
-
-void randomizeLocalTcpPort() {
-  uint8_t skipPorts = (os_random() & 0x3F) + 1; // 1 to 64
-  for (uint8_t i = 0; i < skipPorts; i++) {
-    WiFiClient dummy;
-    // Binding/closing or opening a local UDP/TCP pcb advances lwIP's tcp_port counter
-  }
-}
-//-----------------------
-volatile bool pingFinished = false;
-volatile bool pingSuccess = false;
-
-void onPingRecv(void* arg, void* pdata) {
-  struct ping_resp* resp = (struct ping_resp*)pdata;
-  if (resp->ping_err == 0) {
-    pingSuccess = true;
-  }
-}
-
-void onPingSent(void* arg, void* pdata) {
-  pingFinished = true;
-}
-
-bool nativePing(IPAddress ip) {
-  struct ping_option opt;
-  memset(&opt, 0, sizeof(opt));
-  opt.count = 2;
-  opt.coarse_time = 1; // 1 second between pings
-  opt.ip = static_cast<uint32_t>(ip);
-  opt.recv_function = onPingRecv;
-  opt.sent_function = onPingSent;
-
-  pingFinished = false;
-  pingSuccess = false;
-  ping_start(&opt);
-
-  unsigned long start = millis();
-  while (!pingFinished && millis() - start < 3000) {
-    delay(10);
-  }
-  return pingSuccess;
-}
- */
-////////////////////////////////
-
+ 
 
 void setup(){
   initMasterDefaults();
+  bool useHardcodedConfig = false;
   //for watchdog
   timer1_isr_init();
   timer1_attachInterrupt(onTimer);
   timer1_enable(TIM_DIV16, TIM_EDGE, TIM_SINGLE);
   timer1_write(500000);
   //randomizeLocalTcpPort();
-
- 
+  //Serial.begin(115200);
+  setSerialRate((byte)ci[BAUD_RATE_LEVEL]); 
   lcd.begin(ci[DISPLAY_ADDRESS], 20, totalScreenLines);
   if(ci[DEBUG] > 0) {
-    Serial.begin(115200);
     Serial.println(F("\nStarting up Local Remote"));
   }
   timeClient.begin();
@@ -178,6 +111,46 @@ void setup(){
     }
   }
 
+  rtcUpdateHeartbeat();
+  yield();
+  int loadResult = -1;
+  if(!useHardcodedConfig) {
+    loadResult = loadAllConfig(0, 0);
+  }
+  if(loadResult < 0) {
+    if(ci[DEBUG] > 0) {
+      if(useHardcodedConfig) {
+        textOut(F("In safe mode; using defaults\n"));
+      } else{
+        textOut(F("No config found anywhere\n"));
+      }
+      
+    }
+    initMasterDefaults();
+  } else {
+    if(ci[DEBUG] > 0) {
+      textOut(F("Configuration retrieved from "));
+      if(loadResult == CONFIG_PERSIST_METHOD_I2C_SLAVE) {
+        textOut(F("slave EEPROM\n"));
+      } else if(loadResult == CONFIG_PERSIST_METHOD_FRAM) {
+        textOut(F("FRAM\n"));
+      } else {
+        textOut(F("local flash\n"));
+      }
+    }
+  }
+  textOut("Just started up...\n");
+  //set specified pins to start low immediately, keeping devices from turning on
+  int pinsToStartLow[10];
+  int numToStartLow = splitAndParseInts(cs[PINS_TO_START_LOW], pinsToStartLow, 10);
+  for(int i=0; i<numToStartLow; i++) {
+    if((int)pinsToStartLow[i] == -1) {
+      break;
+    }
+    pinMode((int)pinsToStartLow[i], OUTPUT);
+    digitalWrite(pinsToStartLow[i], LOW);
+  }
+  yield();
   
  
   server.on("/", handleRoot);      //Displays a form where devices can be turned on and off and the outputs of sensors
@@ -296,6 +269,41 @@ void handleSetConfig() {
   server.send(200, "text/plain", "Config " + loc + " set to " + String(val));
 }
 
+
+
+/////////////////////////////////////////////
+//config routines
+/////////////////////////////////////////////
+//returns -1 if config not found or invalid, otherwise returns persist method (which might be 0 and valid if Flash)
+int loadAllConfig(int mode, uint16_t param){
+  if(ci[CONFIG_PERSIST_METHOD] == CONFIG_PERSIST_METHOD_I2C_SLAVE) {
+    return loadAllConfigFromEEPROM(mode, param);
+  } else if (ci[CONFIG_PERSIST_METHOD] == CONFIG_PERSIST_METHOD_FLASH) {
+    return loadAllConfigFromFlash(mode, param);
+  } else if (ci[CONFIG_PERSIST_METHOD] == CONFIG_PERSIST_METHOD_FRAM) {
+    //local remote does not support fram
+    //return loadAllConfigFromFRAM(mode, param);
+  } else {
+    return -1;
+  }
+  return -1;
+}
+
+//takes "12,14,1,2,6" and returns an array of those ints
+int splitAndParseInts(const char* input, int* outputArray, int maxCount) {
+  int count = 0;
+  char buffer[128]; // adjust to max expected string length
+  strncpy(buffer, input, sizeof(buffer) - 1);
+  buffer[sizeof(buffer) - 1] = '\0'; // ensure null termination
+
+  char* token = strtok(buffer, ",");
+  while (token != nullptr && count < maxCount) {
+    outputArray[count++] = atoi(token);
+    token = strtok(nullptr, ",");
+  }
+
+  return count;
+}
 
 ////////////////////////////////
 
@@ -897,17 +905,41 @@ void getDeviceInfo() { //goes on the internet to get the latest ip addresses of 
   String url;
   String remoteDatastring =  (String)ci[DEVICE_ID] + "*" + (String)ci[WEATHER_DEVICE] + "*" + (String)ci[CONTROL_DEVICE] + "*" + ci[SOLAR_READER_DEVICE];
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
-  //url = String(cs[URL_GET]) + "?k2=" + encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getdevices&data=" +  remoteDatastring;
+  //url = String(cs[URL_GET]) + "?k2=" + encryptedStoragePassword + "&device_id=" + ci[DEVICE_ID] + "&mode=getdevicesnotimestamp&data=" +  remoteDatastring;
   url.reserve(256);
   url = cs[URL_GET];
   url += "?k2=";
   url += encryptedStoragePassword;
   url += "&device_id=";
   url += ci[DEVICE_ID];
-  url += "&mode=getdevices&data=";
+  url += "&mode=getdevicesnotimestamp&data=";
   url += remoteDatastring;
+  //we lost some lines in some sort of IDE screwup
   String retLine = endpointRequest("device info", -1, cs[HOST_GET], url);
-  deviceJson = retLine;
+  String storedDeviceJson = getStoredDeviceJson();
+  retLine.trim();
+  storedDeviceJson.trim();
+  //Serial.println("----------------");
+  //Serial.println(storedDeviceJson);
+  //Serial.println(retLine);
+  //Serial.println("----------------");
+  if(retLine != "") {
+    deviceJson = retLine;
+  } else {
+    deviceJson = storedDeviceJson;
+  }
+  //store retLine if it is different from stored.  Otherwise, use stored value
+  if(retLine != storedDeviceJson && retLine != "") {
+    if(ci[DEBUG] > 3) {
+      textOut("Saving JSON to file\n");
+    }
+    saveStoredDeviceJson(retLine);
+  } else {
+    if(ci[DEBUG] > 3) {
+      textOut("JSON on file matches server\n");
+    }
+  }
+  //end of lost lines
   DeserializationError error = deserializeJson(deviceJsonBuffer, retLine);
   String ipAddress;
   String thisDeviceName;
@@ -1002,7 +1034,7 @@ void getEnergyInfo() { //goes on the internet to get the latest solar energy dat
 void controlPoll() {
   String url;
   String remoteDatastring = weatherDataString(ci[SENSOR_ID], ci[SENSOR_SUB_TYPE], ci[SENSOR_DATA_PIN], ci[SENSOR_POWER_PIN], ci[SENSOR_I2C], NULL, 0, deviceName, nullptr, 0);;
-  remoteDatastring += "||||||0*-1*0*" + ourIpAddress + "*1*1*0*0|1|" + joinPinMapValsOnDelimiter("*");
+  remoteDatastring += "||||||0*-1*0*" + ourIpAddress + "*1*1*0*0|" + joinPinMapValsOnDelimiter("*");
   String encryptedStoragePassword = encryptStoragePassword(remoteDatastring);
   String pollingMode = "getDeviceData";
   if(millis() - lastDataLogTime > ci[DATA_LOGGING_GRANULARITY] * 1000) {
@@ -1017,6 +1049,8 @@ void controlPoll() {
     }
     char buffer[128];
     strncpy(buffer, retLine.c_str(), sizeof(buffer) - 1);
+    //Serial.println("^^^^^^^^^^^^^^^^^^");
+    //Serial.println(retLine);
     setLocalHardwareToServerStateFromNonJson(buffer);
   }
 }
@@ -1055,6 +1089,15 @@ String endpointRequest(String returnedType, int requestMode, String host, String
       textOut(F("---------Special URL: ") + specialUrl + "...\n");
      }
   }
+  if(host == "") { //we have a fundamental problem, so just say we did the thing and quit so we don't keep retrying
+    updateTimes[requestMode] = millis();
+    if(ci[DEBUG] > 1) {
+     textOut(F("Server for ") + returnedType + F(" not found!\n"));
+    }
+    return "";
+  }
+    
+  
   WiFiClient clientGet;
   /*
   Serial.print(returnedType);
@@ -1248,8 +1291,8 @@ bool hardwareControlStringInvalid(const char *str) {
       (c == ' ') ||
       (c == '.') ||
       (c == ',') ||
-      (c == '-');
-
+      (c == '-') ||
+      (c == '!');
     if (!isValid) {
       return true; // found a forbidden character
     }
@@ -1310,6 +1353,7 @@ void setLocalHardwareToServerStateFromNonJson(char *nonJsonLine) {
         strncpy(nonJsonDatum, nonJsonPinArray[i], sizeof(nonJsonDatum) - 1);
         if(ci[DEBUG] == 7) {
           textOut(":");
+          //textOut(nonJsonDatum);
         }
         nonJsonDatum[sizeof(nonJsonDatum) - 1] = '\0';
         if(ci[DEBUG] == 7) {

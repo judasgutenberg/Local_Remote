@@ -532,38 +532,36 @@ String encryptStoragePassword(String datastring) {
 }
 
 uint32_t setSerialRate(byte baudRateLevel) {
+  // Bounds check to prevent reading out-of-bounds memory
+  if (baudRateLevel > 14) {
+    return 0;
+  }
+
   uint32_t baudRates[] = {
-    0,
-    300,
-    1200,
-    2400,
-    4800,
-    9600,
-    19200,
-    38400,
-    57600,
-    115200,
-    230400,
-    250000,
-    500000,
-    1000000,
-    2000000
+    0, 300, 1200, 2400, 4800, 9600, 19200, 38400,
+    57600, 115200, 230400, 250400, 500000, 1000000, 2000000
   };
   uint32_t newBaud = baudRates[baudRateLevel];
- 
-  if (newBaud > 0) {
-    Serial.end();
-    delay(2);
-    Serial.begin(newBaud);
-    delay(2);
 
-    while (Serial.available()) {
-      Serial.read();    
+  Serial.setRxBufferSize(200);
+  if (newBaud > 0) {
+    Serial.flush(); // Wait for any outgoing TX data to finish before resetting
+    Serial.end();
+    delay(10);      // Give the CH340/UART line time to settle
+    Serial.begin(newBaud);
+
+    // Wait until the RX line is quiet for at least 20ms (or longer for slow bauds)
+    unsigned long quietTime = (newBaud <= 9600) ? 50 : 20;
+    unsigned long lastByteTime = millis();
+    
+    while (millis() - lastByteTime < quietTime) {
+      while (Serial.available() > 0) {
+        Serial.read();
+        lastByteTime = millis(); // Reset timer every time a garbage byte arrives
+      }
+      yield(); // Prevent ESP8266 software watchdog reset during the loop
     }
   }
- 
-  Serial.setRxBufferSize(200);
- 
   return newBaud;
 }
 
